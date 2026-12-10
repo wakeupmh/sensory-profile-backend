@@ -1,4 +1,4 @@
-import { randomBytes } from 'crypto';
+import { randomUUID } from 'crypto';
 import { captureException } from '@sentry/node';
 import { Request, Response, NextFunction } from 'express';
 import { ZodError } from 'zod';
@@ -11,6 +11,36 @@ import {
   serializeError
 } from './CustomErrors';
 import logger from '../logger';
+
+const REQUEST_ID_REGEX = /^[A-Za-z0-9_-]{1,64}$/;
+
+export function sanitizeUrlForLogging(rawUrl?: string | null): string {
+  const pathOnly = (rawUrl ?? '/').split('?')[0] || '/';
+  return pathOnly.replace(/(\/shared\/)(?!(?:children|notes)(?:\/|$))[^/]+/g, '$1[REDACTED]');
+}
+
+export function sanitizeValidationDetails(details: unknown): unknown {
+  if (Array.isArray(details)) {
+    const sanitized = details
+      .filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null)
+      .map((item) => ({
+        ...(typeof item.field === 'string' && { field: item.field }),
+        ...(typeof item.message === 'string' && { message: item.message }),
+        ...(typeof item.code === 'string' && { code: item.code }),
+      }))
+      .filter((item) => Object.keys(item).length > 0);
+    return sanitized.length > 0 ? sanitized : undefined;
+  }
+  if (typeof details === 'object' && details !== null) {
+    const record = details as Record<string, unknown>;
+    const sanitized: Record<string, unknown> = {};
+    if (typeof record.field === 'string') sanitized.field = record.field;
+    if (typeof record.message === 'string') sanitized.message = record.message;
+    if (typeof record.code === 'string') sanitized.code = record.code;
+    return Object.keys(sanitized).length > 0 ? sanitized : undefined;
+  }
+  return undefined;
+}
 
 // Convert Zod errors to ValidationError
 const handleZodError = (error: ZodError): ValidationError => {
@@ -93,9 +123,9 @@ export const errorHandler = (
   const errorInfo = serializeError(customError);
   const logContext = {
     requestId: req.headers['x-request-id'] || 'unknown',
-    userId: (req as any).userId || 'anonymous',
+    userId: req.userId || 'anonymous',
     method: req.method,
-    url: req.url,
+    url: sanitizeUrlForLogging(req.url),
     userAgent: req.headers['user-agent'],
     ip: req.ip,
     error: errorInfo
@@ -114,7 +144,7 @@ export const errorHandler = (
   }
 
   // Prepare response
-  const response: any = {
+  const response: Record<string, any> = {
     success: false,
     error: {
       type: customError.name,
@@ -127,10 +157,14 @@ export const errorHandler = (
   // Add additional details for development environment
   if (process.env.NODE_ENV === 'development') {
     response.error.stack = customError.stack;
-    
-    // Add specific error details
+
     if (customError instanceof ValidationError && customError.details) {
       response.error.details = customError.details;
+    }
+  } else if (customError instanceof ValidationError && customError.details) {
+    const sanitized = sanitizeValidationDetails(customError.details);
+    if (sanitized !== undefined) {
+      response.error.details = sanitized;
     }
   }
 
@@ -157,7 +191,7 @@ export const notFoundHandler = (req: Request, res: Response): void => {
   
   logger.warn('Route not found', {
     method: req.method,
-    url: req.url,
+    url: sanitizeUrlForLogging(req.url),
     ip: req.ip,
     userAgent: req.headers['user-agent']
   });
@@ -222,7 +256,11 @@ export const setupGracefulShutdown = (
 
 // Request ID middleware
 export const requestIdMiddleware = (req: Request, res: Response, next: NextFunction): void => {
-  const requestId = req.headers['x-request-id'] as string || `req-${randomBytes(8).toString('hex')}`;
+  const incoming = req.headers['x-request-id'];
+  const requestId =
+    typeof incoming === 'string' && REQUEST_ID_REGEX.test(incoming)
+      ? incoming
+      : randomUUID();
   req.headers['x-request-id'] = requestId;
   res.setHeader('X-Request-ID', requestId);
   next();
@@ -231,12 +269,13 @@ export const requestIdMiddleware = (req: Request, res: Response, next: NextFunct
 // Request logging middleware
 export const requestLogger = (req: Request, res: Response, next: NextFunction): void => {
   const startTime = Date.now();
+  const safeUrl = sanitizeUrlForLogging(req.url);
   
   // Log request
   logger.info('Request started', {
     requestId: req.headers['x-request-id'],
     method: req.method,
-    url: req.url,
+    url: safeUrl,
     userAgent: req.headers['user-agent'],
     ip: req.ip
   });
@@ -247,7 +286,7 @@ export const requestLogger = (req: Request, res: Response, next: NextFunction): 
     logger.info('Request completed', {
       requestId: req.headers['x-request-id'],
       method: req.method,
-      url: req.url,
+      url: safeUrl,
       statusCode: res.statusCode,
       duration: `${duration}ms`
     });

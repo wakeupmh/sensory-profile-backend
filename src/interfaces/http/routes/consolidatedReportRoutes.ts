@@ -1,5 +1,4 @@
-import { Router, Request } from 'express';
-import rateLimit from 'express-rate-limit';
+import { Router } from 'express';
 import pool from '../../../infrastructure/database/connection';
 import { PgReportShareRepository } from '../../../infrastructure/repositories/PgReportShareRepository';
 import { PgAiSummaryRepository } from '../../../infrastructure/repositories/PgAiSummaryRepository';
@@ -9,6 +8,7 @@ import { AISummaryService } from '../../../application/services/AISummaryService
 import { AiSummaryHistoryService } from '../../../application/services/AiSummaryHistoryService';
 import { ConsolidatedReportController } from '../controllers/ConsolidatedReportController';
 import { AiInsightsController } from '../controllers/AiInsightsController';
+import { perUserLimiter } from '../middleware/rateLimiters';
 import { domainRouter } from './domainRouter';
 
 // Module-level DI
@@ -22,40 +22,21 @@ const aiSummaryRepo = new PgAiSummaryRepository();
 const aiHistoryService = new AiSummaryHistoryService(aiSummaryRepo, aiService);
 const aiInsightsController = new AiInsightsController(aiHistoryService, aiService);
 
-// In-memory rate limiter — per-instance only. If scaled to multiple dynos, effective limit is max * dynos.
-const aiSummaryLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000,
+const HOUR = 60 * 60 * 1000;
+
+const aiSummaryLimiter = perUserLimiter({
+  windowMs: HOUR,
   max: 5,
-  standardHeaders: true,
-  legacyHeaders: false,
-  keyGenerator: (req: Request) => (req as any).userId ?? req.ip ?? 'unknown',
-  message: {
-    success: false,
-    error: {
-      type: 'RateLimitError',
-      message: 'Muitas solicitações. Tente novamente em uma hora.',
-      statusCode: 429,
-    },
-  },
+  message: 'Muitas solicitações. Tente novamente em uma hora.',
 });
 
 // Separate budget for free-text Q&A so a caregiver who regenerates quarterly
 // summaries doesn't exhaust their ability to ask follow-up questions in the
 // same window. Higher max since Q&A is expected to be more conversational.
-const aiQuestionLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000,
+const aiQuestionLimiter = perUserLimiter({
+  windowMs: HOUR,
   max: 20,
-  standardHeaders: true,
-  legacyHeaders: false,
-  keyGenerator: (req: Request) => (req as any).userId ?? req.ip ?? 'unknown',
-  message: {
-    success: false,
-    error: {
-      type: 'RateLimitError',
-      message: 'Muitas perguntas. Tente novamente em uma hora.',
-      statusCode: 429,
-    },
-  },
+  message: 'Muitas perguntas. Tente novamente em uma hora.',
 });
 
 // Tudo daqui para baixo é autenticado e escopado; o encadeamento vem montado

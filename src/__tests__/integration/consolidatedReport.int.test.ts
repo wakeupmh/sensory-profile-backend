@@ -30,6 +30,7 @@ import { AISummaryService } from 'application/services/AISummaryService';
 import { ReportShare } from 'domain/entities/ReportShare';
 import type { ReportShareRepository } from 'domain/repositories/ReportShareRepository';
 import { NotFoundError, GoneError } from 'infrastructure/utils/errors/CustomErrors';
+import { runWithScope } from 'infrastructure/database/requestScope';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -171,6 +172,52 @@ describe('ConsolidatedReportService', () => {
     const result = await service.getSummary(USER_ID, CHILD_ID, 90);
     expect(result.logs.byType).toEqual({ mood: 3, abc: 2 });
     expect(result.logs.totalCount).toBe(5);
+  });
+
+  test('getSummary bounds concurrent DB queries to at most 5 in flight', async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const pool = {
+      query: jest.fn().mockImplementation(async (sql: string) => {
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        await new Promise((r) => setImmediate(r));
+        inFlight -= 1;
+        if (sql.includes('FROM children WHERE')) {
+          return makeQueryResult([{ id: CHILD_ID, name: 'Ana' }]);
+        }
+        return makeQueryResult([]);
+      }),
+    } as unknown as Pool;
+
+    await new ConsolidatedReportService(pool).getSummary(USER_ID, CHILD_ID, 90);
+
+    expect(peak).toBeLessThanOrEqual(5);
+    expect(peak).toBeGreaterThan(0);
+  });
+
+  test('getSummary respects careTeamChildIds when not under delegation', async () => {
+    const calls: Array<{ sql: string; params: unknown[] }> = [];
+    const pool = {
+      query: jest.fn().mockImplementation((sql: string, params: unknown[] = []) => {
+        calls.push({ sql, params });
+        if (sql.includes('FROM children WHERE')) {
+          return Promise.resolve(makeQueryResult([{ id: CHILD_ID, name: 'Ana' }]));
+        }
+        return Promise.resolve(makeQueryResult([]));
+      }),
+    } as unknown as Pool;
+
+    const grantedIds = [CHILD_ID];
+    await runWithScope({ careTeamChildIds: grantedIds }, () =>
+      new ConsolidatedReportService(pool).getSummary('care-team-user', CHILD_ID, 90),
+    );
+
+    expect(calls[0].sql).toContain('OR id = ANY($3::uuid[])');
+    expect(calls[0].params[2]).toEqual(grantedIds);
+    for (const call of calls.slice(1)) {
+      expect(call.sql).toContain('ANY($');
+    }
   });
 });
 

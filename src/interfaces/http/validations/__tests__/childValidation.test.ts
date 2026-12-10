@@ -245,3 +245,14 @@ describe('timelineQuerySchema — from/to', () => {
     expect(timelineQuerySchema.safeParse({ from: '2025-01-01', to: '2025-02-01T10:00:00Z' }).success).toBe(true);
   });
 });
+
+describe('updateChildSchema — nullable identity fields', () => {
+  test('accepts null for gender, nationalIdentity, and otherInfo to clear columns', () => {
+    const result = updateChildSchema.safeParse({
+      gender: null,
+      nationalIdentity: null,
+      otherInfo: null,
+    });
+    expect(result.success).toBe(true);
+  });
+});

@@ -6,11 +6,73 @@ import {
   TranscriptionJobStatus,
 } from '@aws-sdk/client-transcribe';
 import { ServiceUnavailableError } from '../utils/errors/CustomErrors';
+import type { S3StorageService } from '../storage/S3StorageService';
 
 /** Português do Brasil — o app é pt-BR e o áudio é falado pelo cuidador. */
 const LANGUAGE_CODE = 'pt-BR';
 
 export type TranscriptionStatus = 'in-progress' | 'completed' | 'failed';
+
+export type PollTranscriptionResult =
+  | { status: 'in-progress' }
+  | { status: 'claimed-elsewhere' }
+  | { status: 'failed'; reason: string }
+  | { status: 'empty' }
+  | { status: 'ready'; transcript: string };
+
+export function mimeToAudioExtension(mimeType: string): string {
+  if (mimeType.includes('mp4')) return 'mp4';
+  if (mimeType.includes('mpeg') || mimeType.includes('mp3')) return 'mp3';
+  if (mimeType.includes('ogg')) return 'ogg';
+  if (mimeType.includes('wav')) return 'wav';
+  if (mimeType.includes('flac')) return 'flac';
+  return 'webm';
+}
+
+/**
+ * O JSON do Transcribe é `{ results: { transcripts: [{ transcript }] } }`.
+ * Tolerante de propósito: um formato inesperado vira string vazia (que o
+ * chamador trata como "sem texto") em vez de derrubar o relato inteiro.
+ */
+export function extractTranscript(json: string): string {
+  try {
+    const parsed = JSON.parse(json) as { results?: { transcripts?: Array<{ transcript?: string }> } };
+    return parsed.results?.transcripts?.map((t) => t.transcript ?? '').join(' ').trim() ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export async function pollTranscriptionJob(
+  transcription: Pick<TranscriptionService, 'getJob'>,
+  storage: Pick<S3StorageService, 'getObjectText'>,
+  jobName: string,
+  fallbackTranscriptKey: string | null,
+  beforeFetch?: () => Promise<boolean>,
+): Promise<PollTranscriptionResult> {
+  const job = await transcription.getJob(jobName);
+  if (job.status === 'in-progress') return { status: 'in-progress' };
+  if (job.status === 'failed') {
+    return {
+      status: 'failed',
+      reason: `Transcrição falhou: ${job.failureReason ?? 'motivo desconhecido'}`,
+    };
+  }
+
+  if (beforeFetch && !(await beforeFetch())) {
+    return { status: 'claimed-elsewhere' };
+  }
+
+  const key = job.outputKey ?? fallbackTranscriptKey;
+  if (!key) throw new Error('Transcrição concluída sem arquivo de saída');
+
+  const transcript = extractTranscript(await storage.getObjectText(key));
+  if (!transcript.trim()) {
+    return { status: 'empty' };
+  }
+
+  return { status: 'ready', transcript };
+}
 
 export interface TranscriptionJobState {
   status: TranscriptionStatus;

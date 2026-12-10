@@ -1,9 +1,11 @@
 import { v7 as uuidv7 } from 'uuid';
+import { DailyLog } from '../../domain/entities/DailyLog';
 import { LogAttachment } from '../../domain/entities/LogAttachment';
 import { LogAttachmentRepository } from '../../domain/repositories/LogAttachmentRepository';
 import { S3StorageService } from '../../infrastructure/storage/S3StorageService';
 import { DailyLogService } from './DailyLogService';
-import { NotFoundError } from '../../infrastructure/utils/errors/CustomErrors';
+import { AuthorizationError, NotFoundError } from '../../infrastructure/utils/errors/CustomErrors';
+import { currentScope } from '../../infrastructure/database/requestScope';
 
 export interface RequestAttachmentUploadPayload {
   mimeType: string;
@@ -25,11 +27,10 @@ export interface AttachmentWithUrl {
 }
 
 /**
- * Photo attachments on a daily log. Ownership is enforced entirely through
- * DailyLogService.getById(logId, userId) — the same check already applied
- * to every other log operation (including under caregiver delegation, since
- * requireUserId(req) resolves to the delegated owner's id upstream) — so
- * there is no separate/parallel ACL path to keep in sync.
+ * Photo attachments on a daily log. Read access is enforced through
+ * DailyLogService.getById(logId, userId); write operations (upload / remove)
+ * additionally require the caller to be the log's owner or author so
+ * care-team members cannot mutate attachments on parent or other-author logs.
  */
 export class LogAttachmentService {
   constructor(
@@ -38,15 +39,26 @@ export class LogAttachmentService {
     private readonly storage: S3StorageService,
   ) {}
 
+  private assertCanWriteLog(log: DailyLog, userId: string): void {
+    const { actingUserId } = currentScope();
+    const actor = actingUserId ?? userId;
+    const isOwner = log.getUserId() === userId;
+    const isAuthor = log.getAuthorUserId() === actor;
+    if (!isOwner && !isAuthor) {
+      throw new AuthorizationError('Sem permissão para alterar anexos deste registro');
+    }
+  }
+
   async requestUpload(
     logId: string,
     payload: RequestAttachmentUploadPayload,
     userId: string,
   ): Promise<RequestAttachmentUploadResult> {
     const log = await this.dailyLogService.getById(logId, userId);
+    this.assertCanWriteLog(log, userId);
 
     const id = uuidv7();
-    const storageKey = `log-attachments/${userId}/${log.getChildId()}/${logId}/${id}`;
+    const storageKey = `log-attachments/${log.getUserId()}/${log.getChildId()}/${logId}/${id}`;
     const uploadUrl = await this.storage.getUploadUrl(storageKey, payload.mimeType);
 
     const attachment = await this.repo.save({
@@ -99,7 +111,8 @@ export class LogAttachmentService {
   }
 
   async remove(logId: string, attachmentId: string, userId: string): Promise<void> {
-    await this.dailyLogService.getById(logId, userId);
+    const log = await this.dailyLogService.getById(logId, userId);
+    this.assertCanWriteLog(log, userId);
 
     const attachment = await this.repo.findById(attachmentId);
     if (!attachment || attachment.getLogId() !== logId) {

@@ -62,6 +62,27 @@ describe('createPushSubscriptionSchema', () => {
     });
     expect(result.success).toBe(false);
   });
+
+  test.each([
+    'https://updates.push.services.mozilla.com/wpush/v2/abc',
+    'https://web.push.apple.com/QAbc123',
+    'https://wns2-bn3p.notify.windows.com/?token=abc',
+  ])('allowlisted push endpoint %s passes', (endpoint) => {
+    const result = createPushSubscriptionSchema.safeParse({ ...VALID_SUBSCRIPTION, endpoint });
+    expect(result.success).toBe(true);
+  });
+
+  test.each([
+    'http://fcm.googleapis.com/fcm/send/abc123',
+    'https://127.0.0.1/push',
+    'https://169.254.169.254/latest/meta-data',
+    'https://evil.example.com/push',
+    'https://user:pass@fcm.googleapis.com/fcm/send/abc123',
+    'https://fcm.googleapis.com:8443/fcm/send/abc123',
+  ])('disallowed or SSRF push endpoint %s fails', (endpoint) => {
+    const result = createPushSubscriptionSchema.safeParse({ ...VALID_SUBSCRIPTION, endpoint });
+    expect(result.success).toBe(false);
+  });
 });
 
 describe('deletePushSubscriptionSchema', () => {

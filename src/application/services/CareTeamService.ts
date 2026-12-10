@@ -8,6 +8,7 @@ import {
   CareTeamCaseloadEntry,
 } from '../../domain/repositories/CareTeamMemberRepository';
 import { NotFoundError, InvitationInvalidError } from '../../infrastructure/utils/errors/CustomErrors';
+import { invalidateCareTeamGrantsCache } from '../../interfaces/http/middleware/careTeamScopeMiddleware';
 import { assertChildOwned } from './childAccess';
 
 const INVITATION_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 dias
@@ -68,6 +69,7 @@ export class CareTeamService {
   async revoke(id: string, childId: string, ownerUserId: string): Promise<void> {
     const ok = await this.repo.revoke(id, childId, ownerUserId);
     if (!ok) throw new NotFoundError('Participação na equipe de cuidado', id);
+    invalidateCareTeamGrantsCache();
   }
 
   async acceptInvitation(token: string, acceptingUserId: string): Promise<CareTeamMember> {
@@ -82,6 +84,7 @@ export class CareTeamService {
 
     const accepted = await this.repo.acceptInvitation(pending.getId(), acceptingUserId);
     if (!accepted) throw new InvitationInvalidError();
+    invalidateCareTeamGrantsCache(acceptingUserId);
     return accepted;
   }
 

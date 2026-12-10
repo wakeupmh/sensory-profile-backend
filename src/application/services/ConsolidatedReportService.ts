@@ -1,6 +1,7 @@
 import { Pool } from 'pg';
 import { NotFoundError } from '../../infrastructure/utils/errors/CustomErrors';
 import { formatDateString } from '../../infrastructure/utils/date';
+import { currentScope } from '../../infrastructure/database/requestScope';
 
 export interface ConsolidatedSummary {
   child: { id: string; name: string; birthDate: string | null; notes: string | null };
@@ -39,11 +40,19 @@ export class ConsolidatedReportService {
   constructor(private readonly pool: Pool) {}
 
   async getSummary(userId: string, childId: string, periodDays: number = 90): Promise<ConsolidatedSummary> {
-    // Verify child ownership
-    const childResult = await this.pool.query(
-      `SELECT id, name, birth_date, notes FROM children WHERE id = $1 AND user_id = $2`,
-      [childId, userId],
-    );
+    const { careTeamChildIds, restrictedToChildId } = currentScope();
+    const grantedChildIds = !restrictedToChildId && careTeamChildIds?.length ? careTeamChildIds : null;
+
+    // Verify child ownership or care-team grant
+    const childResult = grantedChildIds
+      ? await this.pool.query(
+          `SELECT id, name, birth_date, notes FROM children WHERE id = $1 AND (user_id = $2 OR id = ANY($3::uuid[]))`,
+          [childId, userId, grantedChildIds],
+        )
+      : await this.pool.query(
+          `SELECT id, name, birth_date, notes FROM children WHERE id = $1 AND user_id = $2`,
+          [childId, userId],
+        );
     if (childResult.rows.length === 0) {
       throw new NotFoundError('Criança');
     }
@@ -54,21 +63,23 @@ export class ConsolidatedReportService {
     from.setDate(from.getDate() - periodDays);
     from.setHours(0, 0, 0, 0);
     const to = now;
+    const fromIso = from.toISOString();
 
+    const scopeClause = (userCol: string, childCol: string, nextParam: number) =>
+      grantedChildIds
+        ? `(${userCol} = $1 OR ${childCol} = ANY($${nextParam}::uuid[]))`
+        : `${userCol} = $1`;
+
+    const baseParams = grantedChildIds ? [userId, childId, grantedChildIds] : [userId, childId];
+    const periodParams = grantedChildIds ? [userId, childId, fromIso, grantedChildIds] : [userId, childId, fromIso];
+
+    // Batch 1 (5 queries) — bounded concurrency to avoid exhausting the DB pool
     const [
       assessmentRows,
       assessmentCountResult,
       logRows,
       sessionRows,
       therapyAggRows,
-      therapistRows,
-      medicationRows,
-      comorbidityRows,
-      appointmentRows,
-      milestoneRows,
-      commLogRows,
-      educationPlanRows,
-      schoolCommRows,
     ] = await Promise.all([
       // assessments
       this.pool.query(`
@@ -79,109 +90,126 @@ export class ConsolidatedReportService {
                behavioral_responses_raw_score, social_emotional_responses_raw_score,
                attention_responses_raw_score
         FROM sensory_assessments
-        WHERE user_id = $1 AND child_id = $2
+        WHERE ${scopeClause('user_id', 'child_id', 3)} AND child_id = $2
         ORDER BY assessment_date DESC NULLS LAST
         LIMIT 5
-      `, [userId, childId]),
+      `, baseParams),
 
       // assessment true count
       this.pool.query(`
-        SELECT COUNT(*)::int AS cnt FROM sensory_assessments WHERE user_id = $1 AND child_id = $2
-      `, [userId, childId]),
+        SELECT COUNT(*)::int AS cnt FROM sensory_assessments
+        WHERE ${scopeClause('user_id', 'child_id', 3)} AND child_id = $2
+      `, baseParams),
 
       // daily_logs
       this.pool.query(`
         SELECT log_type, COUNT(*) as cnt
         FROM daily_logs
-        WHERE user_id = $1 AND child_id = $2 AND occurred_at >= $3
+        WHERE ${scopeClause('user_id', 'child_id', 4)} AND child_id = $2 AND occurred_at >= $3
         GROUP BY log_type
-      `, [userId, childId, from.toISOString()]),
+      `, periodParams),
 
       // therapy_sessions
       this.pool.query(`
         SELECT ts.id, ts.therapy_type, ts.occurred_at, ts.duration_minutes, t.name as therapist_name
         FROM therapy_sessions ts
         LEFT JOIN therapists t ON ts.therapist_id = t.id
-        WHERE ts.user_id = $1 AND ts.child_id = $2 AND ts.occurred_at >= $3
+        WHERE ${scopeClause('ts.user_id', 'ts.child_id', 4)} AND ts.child_id = $2 AND ts.occurred_at >= $3
         ORDER BY ts.occurred_at DESC
         LIMIT 10
-      `, [userId, childId, from.toISOString()]),
+      `, periodParams),
 
       // therapy aggregation (true count + breakdown)
       this.pool.query(`
         SELECT therapy_type, COUNT(*)::int AS cnt
         FROM therapy_sessions
-        WHERE user_id = $1 AND child_id = $2 AND occurred_at >= $3
+        WHERE ${scopeClause('user_id', 'child_id', 4)} AND child_id = $2 AND occurred_at >= $3
         GROUP BY therapy_type
-      `, [userId, childId, from.toISOString()]),
+      `, periodParams),
+    ]);
 
+    // Batch 2 (4 queries)
+    const [
+      therapistRows,
+      medicationRows,
+      comorbidityRows,
+      appointmentRows,
+    ] = await Promise.all([
       // therapists (active = any session in the period)
       this.pool.query(`
         SELECT DISTINCT t.id, t.name, t.specialty
         FROM therapists t
         JOIN therapy_sessions ts ON ts.therapist_id = t.id
-        WHERE t.user_id = $1 AND ts.child_id = $2 AND ts.occurred_at >= $3
-      `, [userId, childId, from.toISOString()]),
+        WHERE ${scopeClause('t.user_id', 'ts.child_id', 4)} AND ts.child_id = $2 AND ts.occurred_at >= $3
+      `, periodParams),
 
       // medications
       this.pool.query(`
         SELECT id, name, dosage, frequency, start_date
         FROM medications
-        WHERE user_id = $1 AND child_id = $2 AND active = true
+        WHERE ${scopeClause('user_id', 'child_id', 3)} AND child_id = $2 AND active = true
         ORDER BY created_at DESC
-      `, [userId, childId]),
+      `, baseParams),
 
       // comorbidities
       this.pool.query(`
         SELECT id, condition_name, icd_code, diagnosis_date
         FROM comorbidities
-        WHERE user_id = $1 AND child_id = $2
+        WHERE ${scopeClause('user_id', 'child_id', 3)} AND child_id = $2
         ORDER BY diagnosis_date DESC NULLS LAST
-      `, [userId, childId]),
+      `, baseParams),
 
       // medical_appointments
       this.pool.query(`
         SELECT id, specialty, occurred_at, follow_up_date, notes
         FROM medical_appointments
-        WHERE user_id = $1 AND child_id = $2 AND occurred_at >= $3
+        WHERE ${scopeClause('user_id', 'child_id', 4)} AND child_id = $2 AND occurred_at >= $3
         ORDER BY occurred_at DESC
         LIMIT 5
-      `, [userId, childId, from.toISOString()]),
+      `, periodParams),
+    ]);
 
+    // Batch 3 (4 queries)
+    const [
+      milestoneRows,
+      commLogRows,
+      educationPlanRows,
+      schoolCommRows,
+    ] = await Promise.all([
       // developmental_milestones
       this.pool.query(`
         SELECT status, COUNT(*) as cnt
         FROM developmental_milestones
-        WHERE user_id = $1 AND child_id = $2
+        WHERE ${scopeClause('user_id', 'child_id', 3)} AND child_id = $2
         GROUP BY status
-      `, [userId, childId]),
+      `, baseParams),
 
       // communication_logs
       this.pool.query(`
         SELECT id, entry_type, occurred_at, words_count, description
         FROM communication_logs
-        WHERE user_id = $1 AND child_id = $2 AND occurred_at >= $3
+        WHERE ${scopeClause('user_id', 'child_id', 4)} AND child_id = $2 AND occurred_at >= $3
         ORDER BY occurred_at DESC
         LIMIT 5
-      `, [userId, childId, from.toISOString()]),
+      `, periodParams),
 
       // education_plans
       this.pool.query(`
         SELECT id, school_name, plan_type, academic_year, start_date, review_date
         FROM education_plans
-        WHERE user_id = $1 AND child_id = $2
+        WHERE ${scopeClause('user_id', 'child_id', 3)} AND child_id = $2
         ORDER BY start_date DESC
         LIMIT 5
-      `, [userId, childId]),
+      `, baseParams),
 
       // school_communications
       this.pool.query(`
         SELECT id, comm_type, subject, occurred_at, attendees
         FROM school_communications
-        WHERE user_id = $1 AND child_id = $2 AND occurred_at >= $3
+        WHERE ${scopeClause('user_id', 'child_id', 4)} AND child_id = $2 AND occurred_at >= $3
         ORDER BY occurred_at DESC
         LIMIT 5
-      `, [userId, childId, from.toISOString()]),
+      `, periodParams),
     ]);
 
     // Build logs.byType

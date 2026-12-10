@@ -1,4 +1,4 @@
-import { buildWhere, CHILD_SCOPED_TABLES, FilterSpec, scopedById } from './queryUtils';
+import { buildWhere, CHILD_SCOPED_TABLES, FilterSpec, scopedById, scopedOwnerById, scopedWriteById } from './queryUtils';
 
 /**
  * UM descritor por entidade: a tabela e suas colunas declaradas uma única vez,
@@ -273,6 +273,7 @@ export function defineTable<C extends Columns>(spec: TableSpec<C>): TableDescrip
   const insertable = entries.filter(([, s]) => s.mode !== 'generated');
   const updatable = entries.filter(([, s]) => s.mode !== 'generated' && s.mode !== 'immutable');
   const touched = entries.filter(([, s]) => s.touchOnUpdate).map(([, s]) => s.column);
+  const hasAuthorColumn = entries.some(([, s]) => s.column === 'author_user_id');
 
   /** `null` nunca passa pelo `write`: SQL NULL não é o mesmo que o JSON `null`. */
   function toParam(column: ColumnSpec<unknown>, value: unknown): unknown {
@@ -353,10 +354,14 @@ export function defineTable<C extends Columns>(spec: TableSpec<C>): TableDescrip
       if (setClauses.length === 0) return null;
       for (const column of touched) setClauses.push(`${column} = CURRENT_TIMESTAMP`);
 
-      // O predicado sai daqui, de `scopedById`, e não do repositório: um
-      // repositório que usa o descritor não TEM como escrever o WHERE à mão, e
-      // era exatamente por aí que a delegação vazava entre crianças.
-      const scope = scopedById(table, id, userId, params.length + 1);
+      // O predicado sai daqui (`scopedWriteById` quando a tabela registra
+      // `author_user_id`, ou `scopedOwnerById` quando não registra, como
+      // `ai_summaries`), e não do repositório: um repositório que usa o
+      // descritor não TEM como escrever o WHERE à mão, nem permite que um
+      // membro do care team altere ou apague registros de outro autor.
+      const scope = hasAuthorColumn
+        ? scopedWriteById(table, id, userId, params.length + 1)
+        : scopedOwnerById(table, id, userId, params.length + 1);
       params.push(...scope.params);
 
       return {
@@ -369,7 +374,9 @@ export function defineTable<C extends Columns>(spec: TableSpec<C>): TableDescrip
     },
 
     deleteById(id, userId) {
-      const scope = scopedById(table, id, userId);
+      const scope = hasAuthorColumn
+        ? scopedWriteById(table, id, userId)
+        : scopedOwnerById(table, id, userId);
       return { sql: `DELETE FROM ${table} WHERE ${scope.where}`, params: scope.params };
     },
 

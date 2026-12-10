@@ -60,16 +60,26 @@ export class BaseDomainService<
    * care team resolvida para esta requisição. Responde 404, igual a "não
    * existe", para não confirmar que o id pertence a alguém.
    */
-  protected async assertChildAccess(childId: string, userId: string): Promise<void> {
-    if (currentScope().careTeamChildIds?.includes(childId)) return;
+  protected async assertChildAccess(childId: string, userId: string): Promise<string> {
+    if (currentScope().careTeamChildIds?.includes(childId)) {
+      const { rows } = await pool.query<{ user_id: string }>(
+        'SELECT user_id FROM children WHERE id = $1',
+        [childId],
+      );
+      if (rows.length === 0) throw new NotFoundError('Criança', childId);
+      return rows[0].user_id;
+    }
     await assertChildOwned(pool, childId, userId);
+    return userId;
   }
 
   async create(payload: TPayload, userId: string): Promise<TEntity> {
     const childId = (payload as { childId?: unknown } | null)?.childId;
-    if (typeof childId === 'string') await this.assertChildAccess(childId, userId);
+    const ownerUserId =
+      typeof childId === 'string' ? await this.assertChildAccess(childId, userId) : userId;
     // `actingUserId` é quem de fato está escrevendo (ver requestScope.ts);
-    // `userId` é sempre o dono, que é quem a linha continua pertencendo a.
+    // `ownerUserId` é sempre o dono da criança, que é quem a linha continua
+    // pertencendo a (inclusive quando quem escreve é um membro do care team).
     // Só grava author_user_id quando os dois divergem — quando o próprio
     // dono escreve, fica NULL, do mesmo jeito que as linhas anteriores a
     // este recurso: assim "não-nulo" segue significando de forma confiável
@@ -78,8 +88,14 @@ export class BaseDomainService<
     // propósito — o payload é o corpo que o cliente mandou, e autoria não é
     // campo que quem chama a API possa forjar.
     const { actingUserId } = currentScope();
-    const authorUserId = actingUserId && actingUserId !== userId ? actingUserId : undefined;
-    const input = { id: uuidv7(), userId, ...payload, authorUserId } as unknown as TCreateInput;
+    const authorUserId =
+      actingUserId && actingUserId !== ownerUserId ? actingUserId : undefined;
+    const input = {
+      id: uuidv7(),
+      userId: ownerUserId,
+      ...payload,
+      authorUserId,
+    } as unknown as TCreateInput;
     return this.repo.save(input);
   }
 

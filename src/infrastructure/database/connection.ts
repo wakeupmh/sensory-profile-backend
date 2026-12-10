@@ -8,9 +8,12 @@ dotenv.config();
 // — um dia antes no Brasil e "Invalid Date" no front. Mantém o texto do banco.
 types.setTypeParser(types.builtins.DATE, (value: string) => value);
 
+const parsedPoolMax = Number.parseInt(process.env.DB_POOL_MAX ?? '', 10);
+const poolMax = Number.isFinite(parsedPoolMax) && parsedPoolMax > 0 ? parsedPoolMax : 20;
+
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
-  max: 10,
+  max: poolMax,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 10000,
   // Conexões ociosas não seguram o processo aberto (encerramento e jest).

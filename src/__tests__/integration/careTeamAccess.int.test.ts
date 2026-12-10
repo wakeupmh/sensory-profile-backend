@@ -159,9 +159,21 @@ describe('o que a concessão alcança', () => {
     expect(log!.toJSON().notes).toBe('registro da criança concedida');
   });
 
-  test('o profissional registra e edita o log da criança concedida', async () => {
+  test('o profissional não altera o log do responsável, mas edita o próprio log na criança concedida', async () => {
+    const blocked = await asTherapist(() =>
+      logs.update(grantedLog, therapist, { notes: 'tentativa de alterar log do responsável' }),
+    );
+    expect(blocked).toBeNull();
+
+    const therapistLogId = randomUUID();
+    await pool.query(
+      `INSERT INTO daily_logs (id,user_id,author_user_id,child_id,log_type,occurred_at,data,notes)
+       VALUES ($1,$2,$3,$4,'mood',NOW(),'{}','nota inicial da sessão')`,
+      [therapistLogId, owner, therapist, grantedChild],
+    );
+
     const updated = await asTherapist(() =>
-      logs.update(grantedLog, therapist, { notes: 'observação da sessão de hoje' }),
+      logs.update(therapistLogId, therapist, { notes: 'observação da sessão de hoje' }),
     );
     expect(updated).not.toBeNull();
     expect(updated!.toJSON().notes).toBe('observação da sessão de hoje');

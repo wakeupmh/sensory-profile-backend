@@ -3,13 +3,19 @@ import { z } from 'zod';
 import { v7 as uuidv7 } from 'uuid';
 import { NotFoundError, ValidationError } from '../../infrastructure/utils/errors/CustomErrors';
 import { S3StorageService } from '../../infrastructure/storage/S3StorageService';
-import { TranscriptionService } from '../../infrastructure/transcription/TranscriptionService';
+import {
+  TranscriptionService,
+  mimeToAudioExtension,
+  pollTranscriptionJob,
+  extractTranscript,
+} from '../../infrastructure/transcription/TranscriptionService';
+export { extractTranscript };
 import { AISummaryService } from './AISummaryService';
 import { LOG_TYPES } from '../../domain/entities/DailyLog';
-import { scopedById } from '../../infrastructure/repositories/queryUtils';
+import { scopedById, scopedWriteById } from '../../infrastructure/repositories/queryUtils';
 import { currentScope } from '../../infrastructure/database/requestScope';
 import logger from '../../infrastructure/utils/logger';
-import { assertChildOwned } from './childAccess';
+import { resolveChildOwner } from './childAccess';
 
 /**
  * A saída do modelo é texto de um terceiro, não um contrato: pode vir com um
@@ -83,6 +89,7 @@ export interface DailyReport {
 
 interface DailyReportRow {
   id: string;
+  user_id: string;
   child_id: string;
   report_date: Date | string;
   status: DailyReportStatus;
@@ -149,7 +156,7 @@ export class DailyReportService {
     reportDate: string,
     mimeType: string,
   ): Promise<{ report: DailyReport; uploadUrl: string }> {
-    await assertChildOwned(this.pool, childId, userId);
+    const ownerUserId = await resolveChildOwner(this.pool, childId, userId);
 
     // Regravar o relato do mesmo dia substitui o anterior em vez de criar um
     // segundo: é "o relato do dia 12", não "mais um relato". As chaves do
@@ -172,7 +179,7 @@ export class DailyReportService {
     // comentário acima), então é uma autoria nova, não uma edição do que já
     // existia.
     const { actingUserId } = currentScope();
-    const authorUserId = actingUserId && actingUserId !== userId ? actingUserId : null;
+    const authorUserId = actingUserId && actingUserId !== ownerUserId ? actingUserId : null;
 
     // O upsert vem antes de calcular a chave do áudio, porque a chave precisa
     // conter o id da linha — e num ON CONFLICT o id que vale é o da linha que
@@ -192,14 +199,14 @@ export class DailyReportService {
          transcribe_job_name = NULL,
          transcript_key = NULL
        RETURNING id`,
-      [uuidv7(), userId, authorUserId, childId, reportDate],
+      [uuidv7(), ownerUserId, authorUserId, childId, reportDate],
     );
     const { id } = upserted.rows[0] as { id: string };
 
-    const extension = mimeType.includes('mp4') ? 'mp4' : mimeType.includes('mpeg') || mimeType.includes('mp3') ? 'mp3' : mimeType.includes('ogg') ? 'ogg' : mimeType.includes('wav') ? 'wav' : mimeType.includes('flac') ? 'flac' : 'webm';
+    const extension = mimeToAudioExtension(mimeType);
     // O sufixo de tempo evita reaproveitar uma chave que o Transcribe possa
     // ter em cache de um job anterior deste mesmo relato.
-    const audioKey = `daily-reports/${userId}/${id}/audio-${Date.now()}.${extension}`;
+    const audioKey = `daily-reports/${ownerUserId}/${id}/audio-${Date.now()}.${extension}`;
     const expiresAt = new Date(Date.now() + AUDIO_RETENTION_DAYS * 24 * 60 * 60 * 1000);
 
     const result = await this.pool.query(
@@ -221,7 +228,7 @@ export class DailyReportService {
   }
 
   async startTranscription(userId: string, reportId: string): Promise<DailyReport> {
-    const row = await this.findRow(userId, reportId);
+    const row = await this.findWritableRow(userId, reportId);
     if (!row.audio_storage_key) {
       throw new ValidationError('Nenhum áudio foi enviado para este relato');
     }
@@ -230,11 +237,11 @@ export class DailyReportService {
     // O id do relato já é único; o sufixo de tempo permite reprocessar o
     // mesmo relato sem colidir com o job anterior (que a AWS retém 90 dias).
     const jobName = `daily-report-${row.id}-${Date.now()}`;
-    const transcriptKey = `daily-reports/${userId}/${row.id}/transcript-${Date.now()}.json`;
+    const transcriptKey = `daily-reports/${row.user_id}/${row.id}/transcript-${Date.now()}.json`;
 
     await this.transcription.startJob(jobName, row.audio_storage_key, transcriptKey);
 
-    const scope = scopedById('daily_reports', reportId, userId, 3);
+    const scope = scopedWriteById('daily_reports', reportId, userId, 3);
     const result = await this.pool.query(
       `UPDATE daily_reports
           SET status = 'transcribing', transcribe_job_name = $1, transcript_key = $2, error = NULL,
@@ -243,6 +250,7 @@ export class DailyReportService {
         RETURNING *`,
       [jobName, transcriptKey, ...scope.params],
     );
+    if (result.rows.length === 0) throw new NotFoundError('DailyReport', reportId);
     return toDailyReport(result.rows[0] as DailyReportRow);
   }
 
@@ -257,35 +265,40 @@ export class DailyReportService {
   }
 
   private async advance(row: DailyReportRow): Promise<DailyReport> {
-    const job = await this.transcription.getJob(row.transcribe_job_name as string);
-    if (job.status === 'in-progress') return toDailyReport(row);
-
-    if (job.status === 'failed') {
-      return this.fail(row, `Transcrição falhou: ${job.failureReason ?? 'motivo desconhecido'}`);
-    }
-
-    // Reserva ANTES de qualquer trabalho caro. O cliente consulta a cada 4s e
-    // a estruturação leva 2-5s, então sem isto a consulta seguinte entrava
-    // aqui de novo e invocava o Bedrock uma segunda vez — cobrada, no caminho
-    // normal, não numa corrida rara.
-    const claim = await this.pool.query(
-      `UPDATE daily_reports SET structuring_started_at = NOW()
-        WHERE id = $1 AND status = 'transcribing'
-          AND (structuring_started_at IS NULL
-               OR structuring_started_at < NOW() - INTERVAL '${STRUCTURING_CLAIM_TIMEOUT}')
-        RETURNING *`,
-      [row.id],
-    );
-    if (claim.rowCount === 0) return toDailyReport(row);
-
     try {
-      const key = job.outputKey ?? row.transcript_key;
-      if (!key) throw new Error('Transcrição concluída sem arquivo de saída');
+      const polled = await pollTranscriptionJob(
+        this.transcription,
+        this.storage,
+        row.transcribe_job_name as string,
+        row.transcript_key,
+        async () => {
+          // Reserva ANTES de qualquer trabalho caro. O cliente consulta a cada 4s e
+          // a estruturação leva 2-5s, então sem isto a consulta seguinte entrava
+          // aqui de novo e invocava o Bedrock uma segunda vez — cobrada, no caminho
+          // normal, não numa corrida rara.
+          const claim = await this.pool.query(
+            `UPDATE daily_reports SET structuring_started_at = NOW()
+              WHERE id = $1 AND status = 'transcribing'
+                AND (structuring_started_at IS NULL
+                     OR structuring_started_at < NOW() - INTERVAL '${STRUCTURING_CLAIM_TIMEOUT}')
+              RETURNING *`,
+            [row.id],
+          );
+          return (claim.rowCount ?? 0) > 0;
+        },
+      );
 
-      const transcript = extractTranscript(await this.storage.getObjectText(key));
-      if (!transcript.trim()) {
+      if (polled.status === 'in-progress' || polled.status === 'claimed-elsewhere') {
+        return toDailyReport(row);
+      }
+      if (polled.status === 'failed') {
+        return this.fail(row, polled.reason);
+      }
+      if (polled.status === 'empty') {
         return this.fail(row, 'A gravação não produziu nenhum texto — o áudio pode estar mudo ou muito curto.');
       }
+
+      const { transcript } = polled;
 
       // A estruturação é o que transforma um desabafo corrido em algo que o
       // resto do app entende. Se a IA falhar, o relato ainda é útil: guarda-se
@@ -344,11 +357,11 @@ export class DailyReportService {
   }
 
   async list(userId: string, childId: string, limit = 30): Promise<DailyReport[]> {
-    await assertChildOwned(this.pool, childId, userId);
+    const ownerUserId = await resolveChildOwner(this.pool, childId, userId);
     const result = await this.pool.query(
       `SELECT * FROM daily_reports WHERE user_id = $1 AND child_id = $2
         ORDER BY report_date DESC LIMIT $3`,
-      [userId, childId, limit],
+      [ownerUserId, childId, limit],
     );
     return result.rows.map((r) => toDailyReport(r as DailyReportRow));
   }
@@ -381,7 +394,7 @@ export class DailyReportService {
    * quando a estruturação inicial falha.
    */
   async updateTranscript(userId: string, reportId: string, transcript: string): Promise<DailyReport> {
-    const row = await this.findRow(userId, reportId);
+    const row = await this.findWritableRow(userId, reportId);
     if (row.status !== 'ready') {
       throw new ValidationError('Só é possível editar a transcrição de um relato pronto');
     }
@@ -396,20 +409,22 @@ export class DailyReportService {
       });
     }
 
-    const scope = scopedById('daily_reports', reportId, userId, 3);
+    const scope = scopedWriteById('daily_reports', reportId, userId, 3);
     const result = await this.pool.query(
       `UPDATE daily_reports SET transcript = $1, structured = $2
         WHERE ${scope.where}
         RETURNING *`,
       [transcript, structured, ...scope.params],
     );
+    if (result.rows.length === 0) throw new NotFoundError('DailyReport', reportId);
     return toDailyReport(result.rows[0] as DailyReportRow);
   }
 
   async delete(userId: string, reportId: string): Promise<void> {
-    const row = await this.findRow(userId, reportId);
-    const scope = scopedById('daily_reports', reportId, userId);
-    await this.pool.query(`DELETE FROM daily_reports WHERE ${scope.where}`, scope.params);
+    const row = await this.findWritableRow(userId, reportId);
+    const scope = scopedWriteById('daily_reports', reportId, userId);
+    const result = await this.pool.query(`DELETE FROM daily_reports WHERE ${scope.where}`, scope.params);
+    if ((result.rowCount ?? 0) === 0) throw new NotFoundError('DailyReport', reportId);
     if (row.audio_storage_key) await this.storage.deleteObject(row.audio_storage_key).catch(() => undefined);
     if (row.transcript_key) await this.storage.deleteObject(row.transcript_key).catch(() => undefined);
   }
@@ -420,18 +435,11 @@ export class DailyReportService {
     if (result.rows.length === 0) throw new NotFoundError('DailyReport', reportId);
     return result.rows[0] as DailyReportRow;
   }
-}
 
-/**
- * O JSON do Transcribe é `{ results: { transcripts: [{ transcript }] } }`.
- * Tolerante de propósito: um formato inesperado vira string vazia (que o
- * chamador trata como "sem texto") em vez de derrubar o relato inteiro.
- */
-export function extractTranscript(json: string): string {
-  try {
-    const parsed = JSON.parse(json) as { results?: { transcripts?: Array<{ transcript?: string }> } };
-    return parsed.results?.transcripts?.map((t) => t.transcript ?? '').join(' ').trim() ?? '';
-  } catch {
-    return '';
+  private async findWritableRow(userId: string, reportId: string): Promise<DailyReportRow> {
+    const scope = scopedWriteById('daily_reports', reportId, userId);
+    const result = await this.pool.query(`SELECT * FROM daily_reports WHERE ${scope.where}`, scope.params);
+    if (result.rows.length === 0) throw new NotFoundError('DailyReport', reportId);
+    return result.rows[0] as DailyReportRow;
   }
 }

@@ -43,11 +43,12 @@ export class S3StorageService {
     return bucket;
   }
 
-  async getUploadUrl(key: string, contentType: string): Promise<string> {
+  async getUploadUrl(key: string, contentType: string, contentLength?: number): Promise<string> {
     const command = new PutObjectCommand({
       Bucket: this.getBucket(),
       Key: key,
       ContentType: contentType,
+      ...(contentLength !== undefined ? { ContentLength: contentLength } : {}),
     });
     return getSignedUrl(this.getClient(), command, { expiresIn: UPLOAD_URL_TTL_SECONDS });
   }
@@ -56,6 +57,7 @@ export class S3StorageService {
     const command = new GetObjectCommand({
       Bucket: this.getBucket(),
       Key: key,
+      ResponseContentDisposition: 'attachment',
     });
     return getSignedUrl(this.getClient(), command, { expiresIn: DOWNLOAD_URL_TTL_SECONDS });
   }

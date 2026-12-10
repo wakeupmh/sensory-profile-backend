@@ -16,6 +16,7 @@
 
 import { Pool } from 'pg';
 import { SearchService } from 'application/services/SearchService';
+import { runWithScope } from 'infrastructure/database/requestScope';
 
 const USER_ID = 'user-001';
 
@@ -136,5 +137,35 @@ describe('SearchService', () => {
     expect(result.children).toHaveLength(1);
     expect(result.logs).toHaveLength(0);
     expect(result.documents).toHaveLength(1);
+  });
+
+  test('includes careTeamChildIds in scope when present without delegation', async () => {
+    const grantedIds = ['018f4e8a-0000-7000-8000-bbbbbbbbbbbb'];
+    const { pool, calls } = makePool();
+    const service = new SearchService(pool);
+
+    await runWithScope({ careTeamChildIds: grantedIds }, () => service.search(USER_ID, 'ana'));
+
+    expect(calls).toHaveLength(3);
+    for (const call of calls) {
+      expect(call.sql).toContain('ANY($5::uuid[])');
+      expect(call.params[4]).toEqual(grantedIds);
+    }
+  });
+
+  test('ignores careTeamChildIds when restrictedToChildId delegation is active', async () => {
+    const { pool, calls } = makePool();
+    const service = new SearchService(pool);
+
+    await runWithScope(
+      { restrictedToChildId: 'child-delegated', careTeamChildIds: ['child-other'] },
+      () => service.search(USER_ID, 'ana', 'child-delegated'),
+    );
+
+    expect(calls).toHaveLength(3);
+    for (const call of calls) {
+      expect(call.sql).not.toContain('ANY($5::uuid[])');
+      expect(call.params).toHaveLength(4);
+    }
   });
 });

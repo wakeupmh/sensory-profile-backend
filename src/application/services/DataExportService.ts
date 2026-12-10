@@ -58,7 +58,7 @@ export interface DataExportResult {
  * única exceção é `dailyReports`, que já lista colunas à mão (para excluir
  * chaves de S3) e por isso precisa da coluna adicionada explicitamente.
  */
-const CHILD_LINKED_QUERIES = {
+export const CHILD_LINKED_QUERIES = {
   assessments: `SELECT * FROM sensory_assessments WHERE user_id = $1 AND child_id = $2 ORDER BY assessment_date`,
   // As respostas item a item são o dado clínico central da avaliação — sem
   // elas a exportação teria o cabeçalho e não o conteúdo.
@@ -92,12 +92,16 @@ const CHILD_LINKED_QUERIES = {
   professionalNotes: `SELECT * FROM professional_notes WHERE author_user_id = $1 AND child_id = $2 ORDER BY created_at`,
   accessLogs: `SELECT * FROM access_logs WHERE actor_user_id = $1 AND child_id = $2 ORDER BY created_at`,
   reminders: `SELECT * FROM reminders WHERE user_id = $1 AND child_id = $2 ORDER BY due_at`,
-  reportShares: `SELECT * FROM report_shares WHERE user_id = $1 AND child_id = $2 ORDER BY created_at`,
+  // Omit raw bearer `token` from exported report_shares rows (S7)
+  reportShares: `SELECT id, user_id, child_id, period_days, expires_at, created_at
+     FROM report_shares WHERE user_id = $1 AND child_id = $2 ORDER BY created_at`,
   childShares: `SELECT * FROM child_shares WHERE granted_by_user_id = $1 AND child_id = $2 ORDER BY created_at`,
+  careTeamMembers: `SELECT id, child_id, member_user_id, member_name, role, granted_by_user_id, invitation_expires_at, accepted_at, revoked_at, created_at, updated_at
+     FROM care_team_members WHERE granted_by_user_id = $1 AND child_id = $2 ORDER BY created_at`,
 } as const;
 
 /** Tabelas do usuário que não pendem de nenhuma criança. Todas usam `[userId]`. */
-const ACCOUNT_LEVEL_QUERIES = {
+export const ACCOUNT_LEVEL_QUERIES = {
   userProfile: `SELECT * FROM user_profiles WHERE user_id = $1`,
   // Registro do consentimento (LGPD art. 11/14): o titular tem direito de ver quando e o quê aceitou.
   consents: `SELECT version, accepted_at FROM consents WHERE user_id = $1 ORDER BY accepted_at`,
@@ -107,6 +111,13 @@ const ACCOUNT_LEVEL_QUERIES = {
   reminderNotifications: `SELECT * FROM reminder_notifications WHERE user_id = $1 ORDER BY sent_at`,
   caregiverSharesGranted: `SELECT * FROM caregiver_shares WHERE owner_user_id = $1 ORDER BY created_at`,
   caregiverSharesReceived: `SELECT * FROM caregiver_shares WHERE caregiver_user_id = $1 ORDER BY created_at`,
+  careTeamMemberships: `SELECT id, child_id, member_user_id, member_name, role, granted_by_user_id, accepted_at, revoked_at, created_at, updated_at
+     FROM care_team_members WHERE member_user_id = $1 ORDER BY created_at`,
+  clinicsCreated: `SELECT * FROM clinics WHERE created_by_user_id = $1 ORDER BY created_at`,
+  clinicMemberships: `SELECT id, clinic_id, member_user_id, member_name, role, invited_by_user_id, accepted_at, revoked_at, created_at, updated_at
+     FROM clinic_members WHERE member_user_id = $1 ORDER BY created_at`,
+  clinicInvitesSent: `SELECT id, clinic_id, member_user_id, member_name, role, invited_by_user_id, invitation_expires_at, accepted_at, revoked_at, created_at, updated_at
+     FROM clinic_members WHERE invited_by_user_id = $1 ORDER BY created_at`,
   // Contatos e inscrições que não têm child_id — sem isto a exportação
   // "completa" omitiria terapeutas sem sessão registrada, por exemplo.
   therapists: `SELECT * FROM therapists WHERE user_id = $1 ORDER BY created_at`,

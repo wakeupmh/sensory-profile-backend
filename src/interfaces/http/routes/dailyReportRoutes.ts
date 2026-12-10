@@ -1,4 +1,4 @@
-import { transcriptionLimiter } from '../middleware/rateLimiters';
+import { perUserLimiter, transcriptionLimiter, uploadUrlLimiter } from '../middleware/rateLimiters';
 import { domainRouter } from './domainRouter';
 import pool from '../../../infrastructure/database/connection';
 
@@ -18,12 +18,18 @@ const dailyReportService = new DailyReportService(
 );
 const controller = new DailyReportController(dailyReportService);
 
+const aiDailyReportLimiter = perUserLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 30,
+  message: 'Muitas análises de IA. Tente novamente em uma hora.',
+});
+
 const router = domainRouter();
 
 router.get('/', controller.list.bind(controller));
-router.post('/', controller.create.bind(controller));
+router.post('/', uploadUrlLimiter, controller.create.bind(controller));
 router.get('/:id', controller.getById.bind(controller));
-router.patch('/:id', controller.update.bind(controller));
+router.patch('/:id', aiDailyReportLimiter, controller.update.bind(controller));
 router.post('/:id/transcribe', transcriptionLimiter, controller.start.bind(controller));
 router.get('/:id/audio', controller.getAudioUrl.bind(controller));
 router.delete('/:id', controller.remove.bind(controller));

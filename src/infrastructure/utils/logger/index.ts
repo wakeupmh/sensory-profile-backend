@@ -48,7 +48,6 @@ const developmentFormat = winston.format.combine(
     return `${timestamp} ${level}: ${message}${rest}`;
   }),
 );
-
 const logger = winston.createLogger({
   level,
   levels,

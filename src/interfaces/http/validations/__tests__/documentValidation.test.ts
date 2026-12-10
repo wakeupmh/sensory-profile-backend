@@ -53,6 +53,32 @@ describe('requestUploadSchema', () => {
     expect(result.success).toBe(false);
   });
 
+  test.each([
+    'image/png',
+    'image/webp',
+    'image/gif',
+    'video/webm',
+    'audio/mp3',
+    'audio/wav',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  ])('allowlisted mimeType %s passes', (mimeType) => {
+    const result = requestUploadSchema.safeParse(makeUploadPayload({ mimeType }));
+    expect(result.success).toBe(true);
+  });
+
+  test.each([
+    'image/svg+xml',
+    'application/vnd.ms-htmlhelp',
+    'application/vnd.oasis.opendocument.text',
+    'text/javascript',
+    'application/x-msdownload',
+  ])('blocked or non-allowlisted mimeType %s is rejected', (mimeType) => {
+    const result = requestUploadSchema.safeParse(makeUploadPayload({ mimeType }));
+    expect(result.success).toBe(false);
+  });
+
   test('mimeType longer than 150 chars is rejected (matches VARCHAR(150))', () => {
     const result = requestUploadSchema.safeParse(
       makeUploadPayload({ mimeType: 'application/' + 'x'.repeat(140) }),

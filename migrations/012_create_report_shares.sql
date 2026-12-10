@@ -1,5 +1,3 @@
-BEGIN;
-
 CREATE TABLE report_shares (
   id UUID PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -11,5 +9,3 @@ CREATE TABLE report_shares (
 );
 
 CREATE INDEX report_shares_user_id_child_id_idx ON report_shares(user_id, child_id);
-
-COMMIT;

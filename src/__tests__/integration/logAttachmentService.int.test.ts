@@ -190,4 +190,40 @@ describe('LogAttachmentService', () => {
     await service.removeAllForLog(LOG_ID, USER_ID);
     expect(storage.deleteObject).not.toHaveBeenCalled();
   });
+
+  test('requestUpload and remove reject care-team member when log belongs to parent/another author', async () => {
+    const service = makeService();
+    await expect(
+      service.requestUpload(LOG_ID, { mimeType: 'image/jpeg' }, 'care-team-member-1'),
+    ).rejects.toThrow('Sem permissão');
+    await expect(
+      service.remove(LOG_ID, ATTACHMENT_ID, 'care-team-member-1'),
+    ).rejects.toThrow('Sem permissão');
+  });
+
+  test('requestUpload allows care-team member when log authorUserId matches caller', async () => {
+    const memberLog = new DailyLog({
+      id: LOG_ID,
+      userId: USER_ID,
+      authorUserId: 'care-team-member-1',
+      childId: CHILD_ID,
+      logType: 'mood',
+      occurredAt: NOW,
+      data: { level: 3 },
+      notes: null,
+      createdAt: NOW,
+      updatedAt: NOW,
+    });
+    const repo = makeAttachmentRepo();
+    const dailyLogService = {
+      getById: jest.fn().mockResolvedValue(memberLog),
+    } as unknown as DailyLogService;
+    const service = new LogAttachmentService(repo, dailyLogService, makeStorage());
+    const result = await service.requestUpload(LOG_ID, { mimeType: 'image/jpeg' }, 'care-team-member-1');
+    expect(result.uploadUrl).toBe(UPLOAD_URL);
+    const saveArg = (repo.save as jest.Mock).mock.calls[0][0];
+    expect(saveArg.storageKey).toMatch(
+      new RegExp(`^log-attachments/${USER_ID}/${CHILD_ID}/${LOG_ID}/[0-9a-f-]+$`),
+    );
+  });
 });

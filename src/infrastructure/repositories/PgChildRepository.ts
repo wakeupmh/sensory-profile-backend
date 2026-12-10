@@ -1,8 +1,10 @@
 import { v7 as uuidv7 } from 'uuid';
 import pool from '../database/connection';
+import { currentScope } from '../database/requestScope';
+import { AuthorizationError } from '../utils/errors/CustomErrors';
 import { Child } from '../../domain/entities/Child';
 import { ChildRepository, ChildCreateInput, ChildUpdateInput } from '../../domain/repositories/ChildRepository';
-import { scopedById, scopedChildRead } from './queryUtils';
+import { scopedChildRead, scopedOwnerById } from './queryUtils';
 
 export class PgChildRepository implements ChildRepository {
   async findByUserId(userId: string): Promise<Child[]> {
@@ -52,9 +54,9 @@ export class PgChildRepository implements ChildRepository {
 
     if (input.name !== undefined) { fields.push(`name = $${idx++}`); values.push(input.name); }
     if (input.birthDate !== undefined) { fields.push(`birth_date = $${idx++}`); values.push(input.birthDate); }
-    if (input.gender !== undefined) { fields.push(`gender = $${idx++}`); values.push(input.gender); }
-    if (input.nationalIdentity !== undefined) { fields.push(`national_identity = $${idx++}`); values.push(input.nationalIdentity); }
-    if (input.otherInfo !== undefined) { fields.push(`other_info = $${idx++}`); values.push(input.otherInfo); }
+    if (input.gender !== undefined) { fields.push(`gender = $${idx++}`); values.push(input.gender ?? null); }
+    if (input.nationalIdentity !== undefined) { fields.push(`national_identity = $${idx++}`); values.push(input.nationalIdentity ?? null); }
+    if (input.otherInfo !== undefined) { fields.push(`other_info = $${idx++}`); values.push(input.otherInfo ?? null); }
     // Nullable — 'field' in input (not !== undefined) so explicit null clears
     // the note instead of being indistinguishable from "not sent".
     if ('sensoryTriggers' in input) { fields.push(`sensory_triggers = $${idx++}`); values.push(input.sensoryTriggers ?? null); }
@@ -77,7 +79,7 @@ export class PgChildRepository implements ChildRepository {
   async delete(id: string, userId: string): Promise<boolean> {
     const has = await this.hasAssessments(id, userId);
     if (has) return false;
-    const scope = scopedById('children', id, userId);
+    const scope = scopedOwnerById('children', id, userId);
     const result = await pool.query(`DELETE FROM children WHERE ${scope.where}`, scope.params);
     return (result.rowCount ?? 0) > 0;
   }
@@ -97,6 +99,9 @@ export class PgChildRepository implements ChildRepository {
     nationalIdentity?: string;
     otherInfo?: string;
   }): Promise<Child> {
+    if (currentScope().restrictedToChildId) {
+      throw new AuthorizationError('O acesso delegado não permite criar ou alterar cadastro de criança');
+    }
     if (data.nationalIdentity) {
       const childId = uuidv7();
       const result = await pool.query(

@@ -4,8 +4,28 @@ import { NotFoundError } from '../utils/errors/CustomErrors';
 import pool from '../database/connection';
 import { PoolClient } from 'pg';
 import { v7 as uuidv7 } from 'uuid';
-import { scopedById } from './queryUtils';
+import { scopedById, scopedOwnerById } from './queryUtils';
 import { calculateAgeUTC } from '../utils/date';
+
+const SELECT_COLUMNS = `
+  sa.*,
+  c.name as child_name,
+  c.birth_date as child_birth_date,
+  c.gender as child_gender,
+  c.other_info as child_other_info,
+  e.name as examiner_name,
+  e.profession as examiner_profession,
+  e.contact as examiner_contact,
+  cg.name as caregiver_name,
+  cg.relationship as caregiver_relationship,
+  cg.contact as caregiver_contact
+`;
+
+const JOIN_RELATIONS = `
+  LEFT JOIN children c ON sa.child_id = c.id
+  LEFT JOIN examiners e ON sa.examiner_id = e.id AND e.user_id = sa.user_id
+  LEFT JOIN caregivers cg ON sa.caregiver_id = cg.id AND cg.user_id = sa.user_id
+`;
 
 export class PgAssessmentRepository implements AssessmentRepository {
   async findAll(userId: string, options?: AssessmentQueryOptions): Promise<PaginatedResult<Assessment>> {
@@ -39,30 +59,11 @@ export class PgAssessmentRepository implements AssessmentRepository {
     const total = parseInt(countResult.rows[0].count, 10);
 
     const query = `
-      SELECT
-        sa.*,
-        c.name as child_name,
-        c.birth_date as child_birth_date,
-        c.gender as child_gender,
-        c.other_info as child_other_info,
-        e.name as examiner_name,
-        e.profession as examiner_profession,
-        e.contact as examiner_contact,
-        cg.name as caregiver_name,
-        cg.relationship as caregiver_relationship,
-        cg.contact as caregiver_contact
-      FROM
-        sensory_assessments sa
-      LEFT JOIN
-        children c ON sa.child_id = c.id
-      LEFT JOIN
-        examiners e ON sa.examiner_id = e.id AND e.user_id = sa.user_id
-      LEFT JOIN
-        caregivers cg ON sa.caregiver_id = cg.id AND cg.user_id = sa.user_id
-      WHERE
-        ${whereClause}
-      ORDER BY
-        sa.created_at DESC
+      SELECT ${SELECT_COLUMNS}
+      FROM sensory_assessments sa
+      ${JOIN_RELATIONS}
+      WHERE ${whereClause}
+      ORDER BY sa.created_at DESC
       LIMIT $${paramIndex} OFFSET $${paramIndex + 1}
     `;
 
@@ -79,26 +80,9 @@ export class PgAssessmentRepository implements AssessmentRepository {
   async findById(id: string, userId: string): Promise<Assessment | null> {
     const scope = scopedById('sensory_assessments', id, userId);
     const query = `
-      SELECT 
-        sa.*,
-        c.name as child_name, 
-        c.birth_date as child_birth_date,
-        c.gender as child_gender,
-        c.other_info as child_other_info,
-        e.name as examiner_name,
-        e.profession as examiner_profession,
-        e.contact as examiner_contact,
-        cg.name as caregiver_name,
-        cg.relationship as caregiver_relationship,
-        cg.contact as caregiver_contact
-      FROM
-        (SELECT * FROM sensory_assessments WHERE ${scope.where}) sa
-      LEFT JOIN 
-        children c ON sa.child_id = c.id
-      LEFT JOIN
-        examiners e ON sa.examiner_id = e.id AND e.user_id = sa.user_id
-      LEFT JOIN
-        caregivers cg ON sa.caregiver_id = cg.id AND cg.user_id = sa.user_id
+      SELECT ${SELECT_COLUMNS}
+      FROM (SELECT * FROM sensory_assessments WHERE ${scope.where}) sa
+      ${JOIN_RELATIONS}
     `;
 
     const result = await pool.query(query, scope.params);
@@ -110,24 +94,26 @@ export class PgAssessmentRepository implements AssessmentRepository {
     return this.mapRowToAssessment(result.rows[0]);
   }
 
+  async findOwnedById(id: string, userId: string): Promise<Assessment | null> {
+    const scope = scopedOwnerById('sensory_assessments', id, userId);
+    const query = `
+      SELECT ${SELECT_COLUMNS}
+      FROM (SELECT * FROM sensory_assessments WHERE ${scope.where}) sa
+      ${JOIN_RELATIONS}
+    `;
+
+    const result = await pool.query(query, scope.params);
+    if (result.rows.length === 0) {
+      return null;
+    }
+    return this.mapRowToAssessment(result.rows[0]);
+  }
+
   async findByIdAnyOwner(id: string): Promise<Assessment | null> {
     const query = `
-      SELECT
-        sa.*,
-        c.name as child_name,
-        c.birth_date as child_birth_date,
-        c.gender as child_gender,
-        c.other_info as child_other_info,
-        e.name as examiner_name,
-        e.profession as examiner_profession,
-        e.contact as examiner_contact,
-        cg.name as caregiver_name,
-        cg.relationship as caregiver_relationship,
-        cg.contact as caregiver_contact
+      SELECT ${SELECT_COLUMNS}
       FROM sensory_assessments sa
-      LEFT JOIN children c ON sa.child_id = c.id AND c.user_id = sa.user_id
-      LEFT JOIN examiners e ON sa.examiner_id = e.id AND e.user_id = sa.user_id
-      LEFT JOIN caregivers cg ON sa.caregiver_id = cg.id AND cg.user_id = sa.user_id
+      ${JOIN_RELATIONS}
       WHERE sa.id = $1
     `;
     const result = await pool.query(query, [id]);
@@ -178,7 +164,7 @@ export class PgAssessmentRepository implements AssessmentRepository {
     const queryable = externalClient ?? pool;
     const assessmentId = assessment.getId();
     if (!assessmentId) throw new Error('Cannot update an assessment without an id');
-    const scope = scopedById('sensory_assessments', assessmentId, userId, 17);
+    const scope = scopedOwnerById('sensory_assessments', assessmentId, userId, 17);
     const result = await queryable.query(
       `UPDATE sensory_assessments SET
         child_id = $1,
@@ -216,8 +202,7 @@ export class PgAssessmentRepository implements AssessmentRepository {
         assessment.getInstrumentId(),
         assessment.getScoresJson() ?? null,
         assessment.getParentAssessmentId() ?? null,
-        assessment.getId(),
-        userId
+        ...scope.params
       ]
     );
 
@@ -230,7 +215,7 @@ export class PgAssessmentRepository implements AssessmentRepository {
 
   async delete(id: string, userId: string, externalClient?: PoolClient): Promise<void> {
     const queryable = externalClient ?? pool;
-    const scope = scopedById('sensory_assessments', id, userId);
+    const scope = scopedOwnerById('sensory_assessments', id, userId);
     await queryable.query(`DELETE FROM sensory_assessments WHERE ${scope.where}`, scope.params);
   }
 

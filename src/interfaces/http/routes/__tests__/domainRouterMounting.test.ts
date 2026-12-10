@@ -174,9 +174,9 @@ async function chainFor(path: string, headers: Record<string, string> = {}) {
 const CHAIN = ['auth', 'delegation', 'careTeamScope'];
 
 describe('o encadeamento montado, num Express de verdade', () => {
-  test('este app monta os mesmos prefixos, na mesma ordem, que index.ts', () => {
-    const indexSource = readFileSync(join(__dirname, '..', '..', '..', '..', 'index.ts'), 'utf8');
-    const reais = [...indexSource.matchAll(/app\.use\('([^']+)',\s*(\w+)\)/g)].map((m) => `${m[1]} ${m[2]}`);
+  test('este app monta os mesmos prefixos, na mesma ordem, que app.ts', () => {
+    const appSource = readFileSync(join(__dirname, '..', '..', '..', '..', 'app.ts'), 'utf8');
+    const reais = [...appSource.matchAll(/app\.use\('([^']+)',\s*(\w+)\)/g)].map((m) => `${m[1]} ${m[2]}`);
     const aqui = MOUNTS.map((m) => `${m.prefix} ${m.ident}`);
 
     // Subsequência: este app cobre parte dos routers, mas na ordem real.

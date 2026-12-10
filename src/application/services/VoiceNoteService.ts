@@ -2,8 +2,11 @@ import { Pool } from 'pg';
 import { v7 as uuidv7 } from 'uuid';
 import { NotFoundError, ValidationError } from '../../infrastructure/utils/errors/CustomErrors';
 import { S3StorageService } from '../../infrastructure/storage/S3StorageService';
-import { TranscriptionService } from '../../infrastructure/transcription/TranscriptionService';
-import { extractTranscript } from './DailyReportService';
+import {
+  TranscriptionService,
+  mimeToAudioExtension,
+  pollTranscriptionJob,
+} from '../../infrastructure/transcription/TranscriptionService';
 import logger from '../../infrastructure/utils/logger';
 
 export type VoiceNoteStatus = 'draft' | 'transcribing' | 'ready' | 'failed';
@@ -57,17 +60,7 @@ export class VoiceNoteService {
 
   async createDraft(userId: string, mimeType: string): Promise<{ note: VoiceNote; uploadUrl: string }> {
     const id = uuidv7();
-    const extension = mimeType.includes('mp4')
-      ? 'mp4'
-      : mimeType.includes('mpeg') || mimeType.includes('mp3')
-        ? 'mp3'
-        : mimeType.includes('ogg')
-          ? 'ogg'
-          : mimeType.includes('wav')
-            ? 'wav'
-            : mimeType.includes('flac')
-              ? 'flac'
-              : 'webm';
+    const extension = mimeToAudioExtension(mimeType);
     const audioKey = `voice-notes/${userId}/${id}/audio.${extension}`;
 
     const result = await this.pool.query(
@@ -106,18 +99,21 @@ export class VoiceNoteService {
   }
 
   private async advance(row: VoiceNoteRow): Promise<VoiceNote> {
-    const job = await this.transcription.getJob(row.transcribe_job_name as string);
-    if (job.status === 'in-progress') return toVoiceNote(row);
-    if (job.status === 'failed') {
-      return this.fail(row, `Transcrição falhou: ${job.failureReason ?? 'motivo desconhecido'}`);
-    }
-
     try {
-      const key = job.outputKey ?? row.transcript_key;
-      if (!key) throw new Error('Transcrição concluída sem arquivo de saída');
+      const polled = await pollTranscriptionJob(
+        this.transcription,
+        this.storage,
+        row.transcribe_job_name as string,
+        row.transcript_key,
+      );
 
-      const transcript = extractTranscript(await this.storage.getObjectText(key));
-      if (!transcript.trim()) {
+      if (polled.status === 'in-progress' || polled.status === 'claimed-elsewhere') {
+        return toVoiceNote(row);
+      }
+      if (polled.status === 'failed') {
+        return this.fail(row, polled.reason);
+      }
+      if (polled.status === 'empty') {
         return this.fail(row, 'A gravação não produziu nenhum texto — o áudio pode estar mudo ou muito curto.');
       }
 
@@ -126,7 +122,7 @@ export class VoiceNoteService {
             SET status = 'ready', transcript = $1, error = NULL,
                 audio_storage_key = NULL, audio_mime_type = NULL, transcript_key = NULL
           WHERE id = $2 RETURNING *`,
-        [transcript, row.id],
+        [polled.transcript, row.id],
       );
       // Depois do UPDATE, e best-effort: o texto já está salvo, e uma falha do
       // S3 não deve transformar um ditado bem-sucedido em erro para o usuário.

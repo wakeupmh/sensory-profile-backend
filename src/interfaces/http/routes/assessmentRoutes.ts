@@ -38,7 +38,7 @@ const assessmentShareService = new ResourceShareService(
   {
     resourceLabel: 'assessment',
     async assertOwned(resourceId, ownerUserId) {
-      const owned = await assessmentRepository.findById(resourceId, ownerUserId);
+      const owned = await assessmentRepository.findOwnedById(resourceId, ownerUserId);
       if (!owned) throw new AssessmentNotFoundError(resourceId);
     },
   }

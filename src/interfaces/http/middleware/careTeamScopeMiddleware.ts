@@ -58,7 +58,36 @@ function pgCode(error: unknown): string | undefined {
  * depois, este middleware funde o que já existe (`{ ...currentScope() }`) e a
  * delegação continua valendo.
  */
-export function createCareTeamScopeMiddleware(db: CareTeamGrantSource = pool) {
+const DEFAULT_GRANTS_CACHE_TTL_MS = 30_000;
+
+interface CachedGrants {
+  childIds: string[];
+  expiresAt: number;
+}
+
+const registeredCaches = new Set<Map<string, CachedGrants>>();
+
+/**
+ * Invalidates cached care-team grants (all users or a specific memberUserId).
+ * Should be called whenever care_team_members grants or revocations mutate.
+ */
+export function invalidateCareTeamGrantsCache(memberUserId?: string): void {
+  for (const cache of registeredCaches) {
+    if (memberUserId) {
+      cache.delete(memberUserId);
+    } else {
+      cache.clear();
+    }
+  }
+}
+
+export function createCareTeamScopeMiddleware(
+  db: CareTeamGrantSource = pool,
+  ttlMs = DEFAULT_GRANTS_CACHE_TTL_MS,
+) {
+  const cache = new Map<string, CachedGrants>();
+  registeredCaches.add(cache);
+
   return async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
     // Sem identidade não há concessão a resolver; quem recusa é o
     // `authMiddleware`, não este.
@@ -74,18 +103,27 @@ export function createCareTeamScopeMiddleware(db: CareTeamGrantSource = pool) {
 
     let careTeamChildIds: string[] = [];
     if (!delegated) {
-      try {
-        const { rows } = await db.query(GRANTS_SQL, [memberUserId]);
-        careTeamChildIds = rows.map((row) => row.child_id);
-      } catch (error) {
-        // Falha fechada, e sem derrubar a requisição: sem lista, quem foi
-        // convidado enxerga só o que já era dele. O erro NUNCA pode abrir
-        // acesso, e uma falha ao ler `care_team_members` não pode tirar do ar
-        // a conta de quem nem tem equipe.
-        const level = pgCode(error) === UNDEFINED_TABLE ? 'debug' : 'warn';
-        logger[level]('[careTeamScope] não foi possível resolver as concessões', {
-          error: error instanceof Error ? error.message : String(error),
-        });
+      const now = Date.now();
+      const cached = ttlMs > 0 ? cache.get(memberUserId) : undefined;
+      if (cached && cached.expiresAt > now) {
+        careTeamChildIds = cached.childIds;
+      } else {
+        try {
+          const { rows } = await db.query(GRANTS_SQL, [memberUserId]);
+          careTeamChildIds = rows.map((row) => row.child_id);
+          if (ttlMs > 0) {
+            cache.set(memberUserId, { childIds: careTeamChildIds, expiresAt: now + ttlMs });
+          }
+        } catch (error) {
+          // Falha fechada, e sem derrubar a requisição: sem lista, quem foi
+          // convidado enxerga só o que já era dele. O erro NUNCA pode abrir
+          // acesso, e uma falha ao ler `care_team_members` não pode tirar do ar
+          // a conta de quem nem tem equipe.
+          const level = pgCode(error) === UNDEFINED_TABLE ? 'debug' : 'warn';
+          logger[level]('[careTeamScope] não foi possível resolver as concessões', {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
       }
     }
 

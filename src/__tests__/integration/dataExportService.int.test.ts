@@ -95,7 +95,20 @@ describe('DataExportService', () => {
       // passed with tables silently missing from the export, which is the one
       // thing this assertion exists to catch. Bump it deliberately when a
       // table is added to CHILD_LINKED_QUERIES.
-      expect(scopedCalls.length).toBe(24);
+      expect(scopedCalls.length).toBe(25);
+    });
+
+    test('omits raw bearer report_shares.token from exported queries', async () => {
+      const { pool, calls } = makePool();
+      const { storage } = makeStorage();
+      const service = new DataExportService(pool, storage);
+
+      await service.exportChild(USER_ID, CHILD_ID);
+
+      const reportSharesCall = calls.find((c) => c.sql.includes('FROM report_shares'));
+      expect(reportSharesCall).toBeDefined();
+      expect(reportSharesCall?.sql).not.toContain('SELECT *');
+      expect(reportSharesCall?.sql).not.toMatch(/\btoken\b/);
     });
   });
 
@@ -113,10 +126,15 @@ describe('DataExportService', () => {
       expect(parsed.scope).toBe('account');
       expect(parsed.children).toHaveLength(1);
       expect(parsed.children[0].child).toEqual({ id: CHILD_ID, name: 'Ana' });
+      expect(parsed.children[0]).toHaveProperty('careTeamMembers');
       expect(parsed).toHaveProperty('consents');
       expect(parsed).toHaveProperty('anamneses');
       expect(parsed).toHaveProperty('professionals');
       expect(parsed).toHaveProperty('formDrafts');
+      expect(parsed).toHaveProperty('careTeamMemberships');
+      expect(parsed).toHaveProperty('clinicsCreated');
+      expect(parsed).toHaveProperty('clinicMemberships');
+      expect(parsed).toHaveProperty('clinicInvitesSent');
     });
 
     test('scopes every top-level query to userId', async () => {
@@ -126,7 +144,15 @@ describe('DataExportService', () => {
 
       await service.exportAccount(USER_ID);
 
-      const topLevelCalls = calls.filter((c) => c.sql.includes('WHERE user_id = $1') || c.sql.includes('WHERE owner_user_id = $1') || c.sql.includes('WHERE caregiver_user_id = $1'));
+      const topLevelCalls = calls.filter(
+        (c) =>
+          c.sql.includes('WHERE user_id = $1') ||
+          c.sql.includes('WHERE owner_user_id = $1') ||
+          c.sql.includes('WHERE caregiver_user_id = $1') ||
+          c.sql.includes('WHERE member_user_id = $1') ||
+          c.sql.includes('WHERE created_by_user_id = $1') ||
+          c.sql.includes('WHERE invited_by_user_id = $1'),
+      );
       expect(topLevelCalls.length).toBeGreaterThan(0);
       for (const call of topLevelCalls) {
         expect(call.params[0]).toBe(USER_ID);

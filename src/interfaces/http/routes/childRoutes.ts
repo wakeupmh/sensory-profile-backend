@@ -1,4 +1,6 @@
 import { domainRouter, accessLogService, caregiverShareService } from './domainRouter';
+import { accountExportLimiter } from '../middleware/rateLimiters';
+import { requireOwnUserId } from '../controllers/controllerUtils';
 import { ChildController } from '../controllers/ChildController';
 import { AccountController } from '../controllers/AccountController';
 import { ChildService } from '../../../application/services/ChildService';
@@ -65,7 +67,19 @@ router.get('/', controller.list.bind(controller));
 router.post('/', controller.create.bind(controller));
 router.get('/:childId/profile', controller.getProfile.bind(controller));
 router.get('/:childId/timeline', controller.getTimeline.bind(controller));
-router.get('/:childId/export', accountController.exportChild.bind(accountController));
+router.get(
+  '/:childId/export',
+  accountExportLimiter,
+  (req, _res, next) => {
+    try {
+      requireOwnUserId(req);
+      next();
+    } catch (err) {
+      next(err);
+    }
+  },
+  accountController.exportChild.bind(accountController),
+);
 router.get('/:childId/shares', childShareController.list.bind(childShareController));
 router.post('/:childId/shares', childShareController.grant.bind(childShareController));
 router.delete('/:childId/shares/:professionalId', childShareController.revoke.bind(childShareController));
