@@ -14,8 +14,8 @@ import logger from '../logger';
 
 const REQUEST_ID_REGEX = /^[A-Za-z0-9_-]{1,64}$/;
 
-export function sanitizeUrlForLogging(rawUrl: string): string {
-  const pathOnly = rawUrl.split('?')[0] || '/';
+export function sanitizeUrlForLogging(rawUrl?: string | null): string {
+  const pathOnly = (rawUrl ?? '/').split('?')[0] || '/';
   return pathOnly.replace(/(\/shared\/)(?!(?:children|notes)(?:\/|$))[^/]+/g, '$1[REDACTED]');
 }
 

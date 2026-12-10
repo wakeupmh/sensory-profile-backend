@@ -7,7 +7,15 @@
 import { readFileSync, readdirSync } from 'fs';
 import { join } from 'path';
 import { Pool } from 'pg';
-import { buildWhere, CHILD_SCOPED_TABLES, FilterSpec, scopedById } from 'infrastructure/repositories/queryUtils';
+import {
+  buildWhere,
+  CHILD_SCOPED_TABLES,
+  FilterSpec,
+  GOVERNANCE_TABLES,
+  scopedById,
+  scopedOwnerById,
+  scopedWriteById,
+} from 'infrastructure/repositories/queryUtils';
 import { RegisteredTable, registeredTables } from 'infrastructure/repositories/defineTable';
 import { RequestScope, runWithScope } from 'infrastructure/database/requestScope';
 
@@ -178,14 +186,25 @@ describe('cobertura do escopo do care team', () => {
 
   const SRC_DIR = join(__dirname, '../..');
 
-  test('toda tabela child-scoped ganha a disjunção — nenhuma escapa por caso especial', () => {
+  test('toda tabela child-scoped (exceto governança/compartilhamento) ganha a disjunção — nenhuma escapa por caso especial', () => {
     // Percorre a lista viva: uma tabela acrescentada amanhã já entra aqui, e
-    // qualquer caso especial que a deixe de fora aparece pelo nome.
+    // qualquer caso especial que a deixe de fora aparece pelo nome. Tabelas de
+    // governança/compartilhamento (report_shares, child_shares, caregiver_shares,
+    // access_logs) ficam intencionalmente restritas ao dono.
     runWithScope({ careTeamChildIds: [CHILD] }, () => {
-      const semDisjuncao = [...CHILD_SCOPED_TABLES].filter(
-        (table) => scopedById(table, 'x', 'u').where !== DISJUNCAO,
-      );
+      const semDisjuncao = [...CHILD_SCOPED_TABLES]
+        .filter((table) => !GOVERNANCE_TABLES.has(table))
+        .filter((table) => scopedById(table, 'x', 'u').where !== DISJUNCAO);
       expect(semDisjuncao).toEqual([]);
+    });
+  });
+
+  test('tabelas de governança/compartilhamento permanecem restritas ao dono mesmo com care team', () => {
+    runWithScope({ careTeamChildIds: [CHILD] }, () => {
+      const expandidas = [...GOVERNANCE_TABLES].filter(
+        (table) => scopedById(table, 'x', 'u').where !== 'id = $1 AND user_id = $2',
+      );
+      expect(expandidas).toEqual([]);
     });
   });
 
@@ -342,16 +361,23 @@ describe('escopo das instruções geradas pelo descritor', () => {
   const SCOPES: [string, RequestScope][] = [
     ['sem escopo', {}],
     ['sob delegação', { restrictedToChildId: GRANTED }],
-    ['com concessão do care team', { careTeamChildIds: [GRANTED] }],
+    ['com concessão do care team', { careTeamChildIds: [GRANTED], actingUserId: 'member-1' }],
   ];
 
-  test.each(SCOPES)('o predicado é o de scopedById, e nenhum outro (%s)', (_label, scope) => {
+  test.each(SCOPES)('o predicado é o dos helpers de escopo, e nenhum outro (%s)', (_label, scope) => {
     runWithScope(scope, () => {
       const offenders: string[] = [];
       for (const descriptor of registeredTables()) {
+        const hasAuthorColumn = Object.values(descriptor.columns).some((c) => c.column === 'author_user_id');
         for (const { label, sql, params } of generated(descriptor)) {
           const where = whereOf(sql);
-          const esperado = scopedById(descriptor.table, ID, USER, startIndexOf(where, params)).where;
+          const startIdx = startIndexOf(where, params);
+          const esperado =
+            label === 'selectById'
+              ? scopedById(descriptor.table, ID, USER, startIdx).where
+              : hasAuthorColumn
+                ? scopedWriteById(descriptor.table, ID, USER, startIdx).where
+                : scopedOwnerById(descriptor.table, ID, USER, startIdx).where;
           if (where !== esperado) {
             offenders.push(`${descriptor.table}.${label}: "${where}" ≠ "${esperado}"`);
           }
@@ -378,12 +404,14 @@ describe('escopo das instruções geradas pelo descritor', () => {
     });
   });
 
-  test('com concessão, toda instrução de tabela child-scoped ganha a disjunção', () => {
-    runWithScope({ careTeamChildIds: [GRANTED] }, () => {
+  test('com concessão, leitura (e escrita com author_user_id) de tabela child-scoped ganha a disjunção', () => {
+    runWithScope({ careTeamChildIds: [GRANTED], actingUserId: 'member-1' }, () => {
       const semDisjuncao: string[] = [];
       for (const descriptor of registeredTables()) {
-        if (!CHILD_SCOPED_TABLES.has(descriptor.table)) continue;
+        if (!CHILD_SCOPED_TABLES.has(descriptor.table) || GOVERNANCE_TABLES.has(descriptor.table)) continue;
+        const hasAuthorColumn = Object.values(descriptor.columns).some((c) => c.column === 'author_user_id');
         for (const { label, sql } of generated(descriptor)) {
+          if (label !== 'selectById' && !hasAuthorColumn) continue;
           if (!/child_id = ANY\(\$\d+::uuid\[\]\)/.test(sql)) {
             semDisjuncao.push(`${descriptor.table}.${label}`);
           }

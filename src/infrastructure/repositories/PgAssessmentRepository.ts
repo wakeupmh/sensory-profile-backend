@@ -4,7 +4,7 @@ import { NotFoundError } from '../utils/errors/CustomErrors';
 import pool from '../database/connection';
 import { PoolClient } from 'pg';
 import { v7 as uuidv7 } from 'uuid';
-import { scopedById, scopedOwnerById, scopedWriteById } from './queryUtils';
+import { scopedById, scopedOwnerById } from './queryUtils';
 import { calculateAgeUTC } from '../utils/date';
 
 const SELECT_COLUMNS = `
@@ -164,7 +164,7 @@ export class PgAssessmentRepository implements AssessmentRepository {
     const queryable = externalClient ?? pool;
     const assessmentId = assessment.getId();
     if (!assessmentId) throw new Error('Cannot update an assessment without an id');
-    const scope = scopedWriteById('sensory_assessments', assessmentId, userId, 17);
+    const scope = scopedOwnerById('sensory_assessments', assessmentId, userId, 17);
     const result = await queryable.query(
       `UPDATE sensory_assessments SET
         child_id = $1,
@@ -215,7 +215,7 @@ export class PgAssessmentRepository implements AssessmentRepository {
 
   async delete(id: string, userId: string, externalClient?: PoolClient): Promise<void> {
     const queryable = externalClient ?? pool;
-    const scope = scopedWriteById('sensory_assessments', id, userId);
+    const scope = scopedOwnerById('sensory_assessments', id, userId);
     await queryable.query(`DELETE FROM sensory_assessments WHERE ${scope.where}`, scope.params);
   }
 

@@ -17,7 +17,7 @@ import { CaregiverService } from './CaregiverService';
 import { SectionCommentService } from './SectionCommentService';
 import logger from '../../infrastructure/utils/logger';
 import { getInstrument } from '../../instruments/index';
-import { assertChildOwned } from './childAccess';
+import { assertChildOwned, resolveChildOwner } from './childAccess';
 
 // Zero values for the 9 SP-2 raw-score columns; used when persisting a new-
 // instrument assessment so the INSERT still satisfies the schema.
@@ -83,7 +83,11 @@ export class AssessmentService {
 
   async getAllAssessments(userId: string, options?: AssessmentQueryOptions): Promise<PaginatedResult<Assessment>> {
     logger.info(`[AssessmentService] Getting all assessments for user ${userId}`);
-    const result = await this.assessmentRepository.findAll(userId, options);
+    const targetUserId =
+      options?.childId && currentScope().careTeamChildIds?.includes(options.childId)
+        ? await resolveChildOwner(pool, options.childId, userId)
+        : userId;
+    const result = await this.assessmentRepository.findAll(targetUserId, options);
     logger.info(`[AssessmentService] Retrieved ${result.data.length} of ${result.total} assessments for user ${userId}`);
     return result;
   }
@@ -145,9 +149,10 @@ export class AssessmentService {
     assertDelegatedChildScope(assessmentData.child.id);
 
     let childId: string;
+    let ownerUserId = userId;
     if (assessmentData.child.id) {
       logger.debug(`[AssessmentService] Validating child ownership id=${assessmentData.child.id} for user ${userId}`);
-      await assertChildOwned(pool, assessmentData.child.id, userId);
+      ownerUserId = await resolveChildOwner(pool, assessmentData.child.id, userId);
       childId = assessmentData.child.id;
       logger.debug(`[AssessmentService] Child id validated: ${childId}`);
     } else {
@@ -206,13 +211,13 @@ export class AssessmentService {
     const savedAssessment = await this.withTransaction(async (client) => {
       let examinerId = null;
       if (assessmentData.examiner) {
-        examinerId = await this.examinerService.createExaminer(assessmentData.examiner, userId, client);
+        examinerId = await this.examinerService.createExaminer(assessmentData.examiner, ownerUserId, client);
         logger.debug(`[AssessmentService] Examiner id: ${examinerId}`);
       }
 
       let caregiverId = null;
       if (assessmentData.caregiver) {
-        caregiverId = await this.caregiverService.createCaregiver(assessmentData.caregiver, userId, client);
+        caregiverId = await this.caregiverService.createCaregiver(assessmentData.caregiver, ownerUserId, client);
         logger.debug(`[AssessmentService] Caregiver id: ${caregiverId}`);
       }
 
@@ -247,9 +252,9 @@ export class AssessmentService {
         assessment.setParentAssessmentId(assessmentData.parentAssessmentId);
       }
 
-      logger.debug(`[AssessmentService] Saving assessment ${assessmentId} for user ${userId}`);
-      const created = await this.assessmentRepository.save(assessment, userId, client);
-      logger.info(`[AssessmentService] Assessment ${created.getId()} saved successfully for user ${userId}`);
+      logger.debug(`[AssessmentService] Saving assessment ${assessmentId} for user ${ownerUserId}`);
+      const created = await this.assessmentRepository.save(assessment, ownerUserId, client);
+      logger.info(`[AssessmentService] Assessment ${created.getId()} saved successfully for user ${ownerUserId}`);
 
       // Save responses
       logger.debug(`[AssessmentService] Creating ${assessmentData.responses.length} responses for assessment ${created.getId()}`);
@@ -257,7 +262,7 @@ export class AssessmentService {
         r => new Response(created.getId()!, r.itemId, r.response, uuidv7())
       );
 
-      await this.responseRepository.saveMany(responseEntities, userId, client);
+      await this.responseRepository.saveMany(responseEntities, ownerUserId, client);
       logger.debug(`[AssessmentService] Responses saved for assessment ${created.getId()}`);
 
       // Save section comments if provided

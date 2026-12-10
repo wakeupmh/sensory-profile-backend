@@ -28,7 +28,11 @@ export const createChildSchema = z.object({
   emergencyContact: z.string().max(500).nullable().optional(),
 });
 
-export const updateChildSchema = createChildSchema.partial();
+export const updateChildSchema = createChildSchema.partial().extend({
+  gender: z.enum(['male', 'female', 'other']).nullable().optional(),
+  nationalIdentity: z.string().max(50, 'Documento deve ter no máximo 50 caracteres').nullable().optional(),
+  otherInfo: z.string().max(1000, 'Informações adicionais devem ter no máximo 1000 caracteres').nullable().optional(),
+});
 
 export const profileQuerySchema = z.object({
   periodDays: z.coerce.number().int().min(1).max(365).default(30),

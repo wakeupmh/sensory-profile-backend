@@ -31,7 +31,7 @@ export const CHILD_SCOPED_TABLES = new Set([
   'therapy_sessions',
 ]);
 
-const GOVERNANCE_TABLES = new Set([
+export const GOVERNANCE_TABLES = new Set([
   'access_logs',
   'caregiver_shares',
   'child_shares',

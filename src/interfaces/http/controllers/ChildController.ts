@@ -57,7 +57,7 @@ export class ChildController {
   });
 
   update = asyncHandler(async (req: Request, res: Response): Promise<void> => {
-    const userId = requireUserId(req);
+    const userId = requireOwnUserId(req);
     const { id } = req.params;
     assertValidId(id);
     assertDelegatedChildMatches(req, id);

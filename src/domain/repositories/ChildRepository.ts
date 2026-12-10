@@ -5,9 +5,9 @@ export interface ChildCreateInput {
   userId: string;
   name: string;
   birthDate: string;
-  gender?: string;
-  nationalIdentity?: string;
-  otherInfo?: string;
+  gender?: string | null;
+  nationalIdentity?: string | null;
+  otherInfo?: string | null;
   sensoryTriggers?: string | null;
   calmingStrategies?: string | null;
   emergencyContact?: string | null;

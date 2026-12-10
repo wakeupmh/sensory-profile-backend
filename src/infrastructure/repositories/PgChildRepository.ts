@@ -54,9 +54,9 @@ export class PgChildRepository implements ChildRepository {
 
     if (input.name !== undefined) { fields.push(`name = $${idx++}`); values.push(input.name); }
     if (input.birthDate !== undefined) { fields.push(`birth_date = $${idx++}`); values.push(input.birthDate); }
-    if (input.gender !== undefined) { fields.push(`gender = $${idx++}`); values.push(input.gender); }
-    if (input.nationalIdentity !== undefined) { fields.push(`national_identity = $${idx++}`); values.push(input.nationalIdentity); }
-    if (input.otherInfo !== undefined) { fields.push(`other_info = $${idx++}`); values.push(input.otherInfo); }
+    if (input.gender !== undefined) { fields.push(`gender = $${idx++}`); values.push(input.gender ?? null); }
+    if (input.nationalIdentity !== undefined) { fields.push(`national_identity = $${idx++}`); values.push(input.nationalIdentity ?? null); }
+    if (input.otherInfo !== undefined) { fields.push(`other_info = $${idx++}`); values.push(input.otherInfo ?? null); }
     // Nullable — 'field' in input (not !== undefined) so explicit null clears
     // the note instead of being indistinguishable from "not sent".
     if ('sensoryTriggers' in input) { fields.push(`sensory_triggers = $${idx++}`); values.push(input.sensoryTriggers ?? null); }

@@ -128,5 +128,10 @@ describe('ErrorHandler — U4 & S11', () => {
       expect(sanitizeUrlForLogging('/api/shared/children?childId=1')).toBe('/api/shared/children');
       expect(sanitizeUrlForLogging('/api/shared/notes?childId=1')).toBe('/api/shared/notes');
     });
+
+    test('handles undefined or null rawUrl without throwing', () => {
+      expect(sanitizeUrlForLogging(undefined)).toBe('/');
+      expect(sanitizeUrlForLogging(null)).toBe('/');
+    });
   });
 });
