@@ -2,8 +2,11 @@ import dotenv from 'dotenv';
 import { createApp } from './app';
 import { setupGracefulShutdown } from './infrastructure/utils/errors/ErrorHandler';
 import logger from './infrastructure/utils/logger';
+import pool from './infrastructure/database/connection';
+import { initSentry } from './infrastructure/observability/sentry';
 
 dotenv.config();
+initSentry();
 
 function validateEnv() {
   const required: string[] = [];
@@ -22,6 +25,7 @@ validateEnv();
 const app = createApp();
 const PORT = process.env.PORT || 3000;
 
+
 // Start server
 const server = app.listen(PORT, () => {
   logger.info(`🚀 Server started successfully`, {
@@ -32,7 +36,7 @@ const server = app.listen(PORT, () => {
   });
 });
 
-setupGracefulShutdown(server);
+setupGracefulShutdown(server, () => pool.end());
 
 // Handle server startup errors
 server.on('error', (error: NodeJS.ErrnoException) => {

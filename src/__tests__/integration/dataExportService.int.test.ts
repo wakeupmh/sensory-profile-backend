@@ -127,6 +127,7 @@ describe('DataExportService', () => {
       expect(parsed.children).toHaveLength(1);
       expect(parsed.children[0].child).toEqual({ id: CHILD_ID, name: 'Ana' });
       expect(parsed.children[0]).toHaveProperty('careTeamMembers');
+      expect(parsed).toHaveProperty('consents');
       expect(parsed).toHaveProperty('anamneses');
       expect(parsed).toHaveProperty('professionals');
       expect(parsed).toHaveProperty('formDrafts');

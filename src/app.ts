@@ -35,6 +35,7 @@ import pushSubscriptionRoutes from './interfaces/http/routes/pushSubscriptionRou
 import reminderDigestRoutes from './interfaces/http/routes/reminderDigestRoutes';
 import retentionCleanupRoutes from './interfaces/http/routes/retentionCleanupRoutes';
 import searchRoutes from './interfaces/http/routes/searchRoutes';
+import { readinessHandler } from './interfaces/http/readiness';
 import {
   errorHandler,
   notFoundHandler,
@@ -126,20 +127,7 @@ export function createApp(dbPool: Pool = pool): express.Express {
   });
 
   // Readiness probe (verifies database connectivity)
-  app.get('/ready', async (_req, res) => {
-    try {
-      await dbPool.query('SELECT 1');
-      return res.status(200).json({
-        status: 'ready',
-        timestamp: new Date().toISOString(),
-      });
-    } catch {
-      return res.status(503).json({
-        status: 'not_ready',
-        timestamp: new Date().toISOString(),
-      });
-    }
-  });
+  app.get('/ready', readinessHandler(dbPool));
 
   // API routes
   app.use('/api/professionals', professionalRoutes);

@@ -1,27 +1,21 @@
-FROM node:22-alpine AS builder
-
+# Build stage: dev dependencies are needed only to compile TypeScript.
+FROM node:22-alpine AS build
 WORKDIR /app
-
 COPY package*.json ./
-
 RUN npm ci
-
 COPY tsconfig.json ./
 COPY src ./src
-COPY scripts ./scripts
+RUN npm run build
 
-RUN npm run build && npm prune --omit=dev
-
+# Runtime stage: production dependencies, compiled output and the SQL
+# migrations, run as the unprivileged node user.
 FROM node:22-alpine
-
 WORKDIR /app
-
 ENV NODE_ENV=production
-
-COPY --from=builder --chown=node:node /app/package*.json ./
-COPY --from=builder --chown=node:node /app/node_modules ./node_modules
-COPY --from=builder --chown=node:node /app/dist ./dist
-
+COPY package*.json ./
+RUN npm ci --omit=dev && npm cache clean --force
+COPY --from=build /app/dist ./dist
+COPY migrations ./migrations
 USER node
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
@@ -29,4 +23,6 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
 
 EXPOSE 3000
 
-CMD ["node", "dist/index.js"]
+# Migrations run before the server on every start; an advisory lock keeps
+# concurrent instances from racing. exec hands PID 1 to node for signals.
+CMD ["sh", "-c", "node dist/migrate.js && exec node dist/index.js"]

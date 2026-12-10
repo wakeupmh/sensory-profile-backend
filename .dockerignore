@@ -4,8 +4,10 @@
 node_modules
 dist
 logs
+*.log
 *.pdf
 __tests__
+**/__tests__
 **/*.test.ts
 **/*.int.test.ts
 coverage

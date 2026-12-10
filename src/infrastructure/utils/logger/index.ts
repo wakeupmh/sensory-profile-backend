@@ -1,6 +1,6 @@
+import { inspect } from 'util';
 import winston from 'winston';
 
-// Define log levels
 const levels = {
   error: 0,
   warn: 1,
@@ -9,51 +9,50 @@ const levels = {
   debug: 4,
 };
 
-const env = process.env.NODE_ENV || 'development';
-const isProduction = env === 'production';
-
-// Define log level based on environment
-const level = () => {
-  return env === 'development' ? 'debug' : 'info';
-};
-
-// Define colors for each level (development only)
-const colors = {
+winston.addColors({
   error: 'red',
   warn: 'yellow',
   info: 'green',
   http: 'magenta',
   debug: 'blue',
-};
+});
 
-winston.addColors(colors);
+const isProduction = process.env.NODE_ENV === 'production';
 
-const format = isProduction
-  ? winston.format.combine(
-      winston.format.timestamp(),
-      winston.format.errors({ stack: true }),
-      winston.format.json(),
-    )
-  : winston.format.combine(
-      winston.format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss:ms' }),
-      winston.format.errors({ stack: true }),
-      winston.format.colorize({ all: true }),
-      winston.format.printf(
-        (info) => `${info.timestamp} ${info.level}: ${info.message}`,
-      ),
-    );
+// Debug only when development is declared; an unset NODE_ENV must not leak
+// debug output in a deployed container.
+const level = process.env.NODE_ENV === 'development' ? 'debug' : 'info';
 
-const transports: winston.transport[] = [
-  new winston.transports.Console({
-    stderrLevels: ['error'],
+// An Error in the metadata serializes to `{}` in JSON. Expand it so the stack
+// reaches the log.
+const expandErrors = winston.format((info) => {
+  for (const [key, value] of Object.entries(info)) {
+    if (value instanceof Error) {
+      info[key] = { ...value, name: value.name, message: value.message, stack: value.stack };
+    }
+  }
+  return info;
+});
+
+const base = [winston.format.errors({ stack: true }), expandErrors(), winston.format.timestamp()];
+
+// Production: one JSON line per entry on stdout, for the platform's log
+// collector. The container disk is not persistent, so no file transports.
+const productionFormat = winston.format.combine(...base, winston.format.json());
+
+const developmentFormat = winston.format.combine(
+  ...base,
+  winston.format.colorize({ level: true }),
+  winston.format.printf(({ timestamp, level, message, ...meta }) => {
+    const rest = Object.keys(meta).length > 0 ? ` ${inspect(meta, { depth: 5 })}` : '';
+    return `${timestamp} ${level}: ${message}${rest}`;
   }),
-];
-
+);
 const logger = winston.createLogger({
-  level: level(),
+  level,
   levels,
-  format,
-  transports,
+  format: isProduction ? productionFormat : developmentFormat,
+  transports: [new winston.transports.Console()],
 });
 
 export default logger;
