@@ -3,7 +3,13 @@ import { z } from 'zod';
 import { v7 as uuidv7 } from 'uuid';
 import { NotFoundError, ValidationError } from '../../infrastructure/utils/errors/CustomErrors';
 import { S3StorageService } from '../../infrastructure/storage/S3StorageService';
-import { TranscriptionService } from '../../infrastructure/transcription/TranscriptionService';
+import {
+  TranscriptionService,
+  mimeToAudioExtension,
+  pollTranscriptionJob,
+  extractTranscript,
+} from '../../infrastructure/transcription/TranscriptionService';
+export { extractTranscript };
 import { AISummaryService } from './AISummaryService';
 import { LOG_TYPES } from '../../domain/entities/DailyLog';
 import { scopedById } from '../../infrastructure/repositories/queryUtils';
@@ -196,7 +202,7 @@ export class DailyReportService {
     );
     const { id } = upserted.rows[0] as { id: string };
 
-    const extension = mimeType.includes('mp4') ? 'mp4' : mimeType.includes('mpeg') || mimeType.includes('mp3') ? 'mp3' : mimeType.includes('ogg') ? 'ogg' : mimeType.includes('wav') ? 'wav' : mimeType.includes('flac') ? 'flac' : 'webm';
+    const extension = mimeToAudioExtension(mimeType);
     // O sufixo de tempo evita reaproveitar uma chave que o Transcribe possa
     // ter em cache de um job anterior deste mesmo relato.
     const audioKey = `daily-reports/${userId}/${id}/audio-${Date.now()}.${extension}`;
@@ -257,35 +263,40 @@ export class DailyReportService {
   }
 
   private async advance(row: DailyReportRow): Promise<DailyReport> {
-    const job = await this.transcription.getJob(row.transcribe_job_name as string);
-    if (job.status === 'in-progress') return toDailyReport(row);
-
-    if (job.status === 'failed') {
-      return this.fail(row, `Transcrição falhou: ${job.failureReason ?? 'motivo desconhecido'}`);
-    }
-
-    // Reserva ANTES de qualquer trabalho caro. O cliente consulta a cada 4s e
-    // a estruturação leva 2-5s, então sem isto a consulta seguinte entrava
-    // aqui de novo e invocava o Bedrock uma segunda vez — cobrada, no caminho
-    // normal, não numa corrida rara.
-    const claim = await this.pool.query(
-      `UPDATE daily_reports SET structuring_started_at = NOW()
-        WHERE id = $1 AND status = 'transcribing'
-          AND (structuring_started_at IS NULL
-               OR structuring_started_at < NOW() - INTERVAL '${STRUCTURING_CLAIM_TIMEOUT}')
-        RETURNING *`,
-      [row.id],
-    );
-    if (claim.rowCount === 0) return toDailyReport(row);
-
     try {
-      const key = job.outputKey ?? row.transcript_key;
-      if (!key) throw new Error('Transcrição concluída sem arquivo de saída');
+      const polled = await pollTranscriptionJob(
+        this.transcription,
+        this.storage,
+        row.transcribe_job_name as string,
+        row.transcript_key,
+        async () => {
+          // Reserva ANTES de qualquer trabalho caro. O cliente consulta a cada 4s e
+          // a estruturação leva 2-5s, então sem isto a consulta seguinte entrava
+          // aqui de novo e invocava o Bedrock uma segunda vez — cobrada, no caminho
+          // normal, não numa corrida rara.
+          const claim = await this.pool.query(
+            `UPDATE daily_reports SET structuring_started_at = NOW()
+              WHERE id = $1 AND status = 'transcribing'
+                AND (structuring_started_at IS NULL
+                     OR structuring_started_at < NOW() - INTERVAL '${STRUCTURING_CLAIM_TIMEOUT}')
+              RETURNING *`,
+            [row.id],
+          );
+          return (claim.rowCount ?? 0) > 0;
+        },
+      );
 
-      const transcript = extractTranscript(await this.storage.getObjectText(key));
-      if (!transcript.trim()) {
+      if (polled.status === 'in-progress' || polled.status === 'claimed-elsewhere') {
+        return toDailyReport(row);
+      }
+      if (polled.status === 'failed') {
+        return this.fail(row, polled.reason);
+      }
+      if (polled.status === 'empty') {
         return this.fail(row, 'A gravação não produziu nenhum texto — o áudio pode estar mudo ou muito curto.');
       }
+
+      const { transcript } = polled;
 
       // A estruturação é o que transforma um desabafo corrido em algo que o
       // resto do app entende. Se a IA falhar, o relato ainda é útil: guarda-se
@@ -419,19 +430,5 @@ export class DailyReportService {
     const result = await this.pool.query(`SELECT * FROM daily_reports WHERE ${scope.where}`, scope.params);
     if (result.rows.length === 0) throw new NotFoundError('DailyReport', reportId);
     return result.rows[0] as DailyReportRow;
-  }
-}
-
-/**
- * O JSON do Transcribe é `{ results: { transcripts: [{ transcript }] } }`.
- * Tolerante de propósito: um formato inesperado vira string vazia (que o
- * chamador trata como "sem texto") em vez de derrubar o relato inteiro.
- */
-export function extractTranscript(json: string): string {
-  try {
-    const parsed = JSON.parse(json) as { results?: { transcripts?: Array<{ transcript?: string }> } };
-    return parsed.results?.transcripts?.map((t) => t.transcript ?? '').join(' ').trim() ?? '';
-  } catch {
-    return '';
   }
 }

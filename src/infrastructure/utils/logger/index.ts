@@ -1,12 +1,4 @@
 import winston from 'winston';
-import fs from 'fs';
-import path from 'path';
-
-// Ensure logs directory exists
-const logsDir = path.join(process.cwd(), 'logs');
-if (!fs.existsSync(logsDir)) {
-  fs.mkdirSync(logsDir, { recursive: true });
-}
 
 // Define log levels
 const levels = {
@@ -17,14 +9,15 @@ const levels = {
   debug: 4,
 };
 
+const env = process.env.NODE_ENV || 'development';
+const isProduction = env === 'production';
+
 // Define log level based on environment
 const level = () => {
-  const env = process.env.NODE_ENV || 'development';
-  const isDevelopment = env === 'development';
-  return isDevelopment ? 'debug' : 'info';
+  return env === 'development' ? 'debug' : 'info';
 };
 
-// Define colors for each level
+// Define colors for each level (development only)
 const colors = {
   error: 'red',
   warn: 'yellow',
@@ -33,32 +26,29 @@ const colors = {
   debug: 'blue',
 };
 
-// Add colors to winston
 winston.addColors(colors);
 
-// Define the format for logs
-const format = winston.format.combine(
-  winston.format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss:ms' }),
-  winston.format.colorize({ all: true }),
-  winston.format.printf(
-    (info) => `${info.timestamp} ${info.level}: ${info.message}`,
-  ),
-);
+const format = isProduction
+  ? winston.format.combine(
+      winston.format.timestamp(),
+      winston.format.errors({ stack: true }),
+      winston.format.json(),
+    )
+  : winston.format.combine(
+      winston.format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss:ms' }),
+      winston.format.errors({ stack: true }),
+      winston.format.colorize({ all: true }),
+      winston.format.printf(
+        (info) => `${info.timestamp} ${info.level}: ${info.message}`,
+      ),
+    );
 
-// Define which transports to use
-const transports = [
-  // Console transport for all logs
-  new winston.transports.Console(),
-  // File transport for error logs
-  new winston.transports.File({
-    filename: 'logs/error.log',
-    level: 'error',
+const transports: winston.transport[] = [
+  new winston.transports.Console({
+    stderrLevels: ['error'],
   }),
-  // File transport for all logs
-  new winston.transports.File({ filename: 'logs/all.log' }),
 ];
 
-// Create the logger
 const logger = winston.createLogger({
   level: level(),
   levels,

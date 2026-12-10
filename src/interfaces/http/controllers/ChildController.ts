@@ -9,7 +9,7 @@ import {
 } from '../../../infrastructure/utils/errors/CustomErrors';
 import { asyncHandler } from '../../../infrastructure/utils/errors/ErrorHandler';
 import logger from '../../../infrastructure/utils/logger';
-import { assertDelegatedChildMatches, assertValidId, requireUserId } from './controllerUtils';
+import { assertDelegatedChildMatches, assertValidId, requireOwnUserId, requireUserId } from './controllerUtils';
 import { jsonResponse } from '../utils/response';
 
 export class ChildController {
@@ -45,7 +45,7 @@ export class ChildController {
   });
 
   create = asyncHandler(async (req: Request, res: Response): Promise<void> => {
-    const userId = requireUserId(req);
+    const userId = requireOwnUserId(req);
     const body = createChildSchema.parse(req.body);
     // Sem o nome: o printf do winston emite apenas a `message`, então isso
     // colocava o nome de uma criança nos arquivos de log e no stdout, que num
@@ -69,7 +69,7 @@ export class ChildController {
   });
 
   delete = asyncHandler(async (req: Request, res: Response): Promise<void> => {
-    const userId = requireUserId(req);
+    const userId = requireOwnUserId(req);
     const { id } = req.params;
     assertValidId(id);
     assertDelegatedChildMatches(req, id);

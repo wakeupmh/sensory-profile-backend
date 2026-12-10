@@ -1,7 +1,7 @@
 import pool from '../database/connection';
 import { ReportShare, ReportShareProps } from '../../domain/entities/ReportShare';
 import { ReportShareRepository } from '../../domain/repositories/ReportShareRepository';
-import { scopedById } from './queryUtils';
+import { scopedOwnerById } from './queryUtils';
 
 export class PgReportShareRepository implements ReportShareRepository {
   private mapRow(row: Record<string, unknown>): ReportShare {
@@ -50,13 +50,13 @@ export class PgReportShareRepository implements ReportShareRepository {
   }
 
   async findById(id: string, userId: string): Promise<ReportShare | null> {
-    const scope = scopedById('report_shares', id, userId);
+    const scope = scopedOwnerById('report_shares', id, userId);
     const result = await pool.query(`SELECT * FROM report_shares WHERE ${scope.where}`, scope.params);
     return result.rows.length > 0 ? this.mapRow(result.rows[0]) : null;
   }
 
   async deleteById(id: string, userId: string): Promise<void> {
-    const scope = scopedById('report_shares', id, userId);
+    const scope = scopedOwnerById('report_shares', id, userId);
     await pool.query(`DELETE FROM report_shares WHERE ${scope.where}`, scope.params);
   }
 }

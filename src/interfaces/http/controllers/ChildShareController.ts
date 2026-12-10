@@ -3,7 +3,7 @@ import { ChildShareService } from '../../../application/services/ChildShareServi
 import { grantChildShareSchema } from '../validations/childShareValidation';
 import { asyncHandler } from '../../../infrastructure/utils/errors/ErrorHandler';
 import logger from '../../../infrastructure/utils/logger';
-import { assertValidId, requireUserId } from './controllerUtils';
+import { assertValidId, requireOwnUserId } from './controllerUtils';
 import { jsonResponse, jsonMessage } from '../utils/response';
 
 export class ChildShareController {
@@ -12,7 +12,7 @@ export class ChildShareController {
   list = asyncHandler(async (req: Request, res: Response) => {
     const { childId } = req.params;
     assertValidId(childId, 'child ID');
-    const userId = requireUserId(req);
+    const userId = requireOwnUserId(req);
     logger.info(`[childShare.list] childId=${childId} owner=${userId}`);
     const grants = await this.service.listForChild(childId, userId);
     jsonResponse(res, grants.map((g) => g.toJSON()), 200, { count: grants.length });
@@ -21,7 +21,7 @@ export class ChildShareController {
   grant = asyncHandler(async (req: Request, res: Response) => {
     const { childId } = req.params;
     assertValidId(childId, 'child ID');
-    const userId = requireUserId(req);
+    const userId = requireOwnUserId(req);
     const { professionalId, scopes } = grantChildShareSchema.parse(req.body);
     logger.info(`[childShare.grant] childId=${childId} professional=${professionalId} owner=${userId}`);
     const grant = await this.service.grant(childId, professionalId, scopes, userId);
@@ -32,7 +32,7 @@ export class ChildShareController {
     const { childId, professionalId } = req.params;
     assertValidId(childId, 'child ID');
     assertValidId(professionalId, 'professional ID');
-    const userId = requireUserId(req);
+    const userId = requireOwnUserId(req);
     logger.info(`[childShare.revoke] childId=${childId} professional=${professionalId} owner=${userId}`);
     await this.service.revoke(childId, professionalId, userId);
     jsonMessage(res, 'Compartilhamento revogado');

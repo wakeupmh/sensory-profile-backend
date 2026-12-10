@@ -3,8 +3,16 @@ import { ResponseRepository } from '../../domain/repositories/ResponseRepository
 import pool from '../database/connection';
 import { PoolClient } from 'pg';
 import { v7 as uuidv7 } from 'uuid';
-import { scopedById } from './queryUtils';
+import { scopedById, scopedWriteById } from './queryUtils';
 import { NotFoundError } from '../utils/errors/CustomErrors';
+
+interface ResponseRow {
+  id: string;
+  assessment_id: string;
+  item_id: string | number;
+  response: string;
+  created_at: Date;
+}
 
 export class PgResponseRepository implements ResponseRepository {
   async findByAssessmentId(assessmentId: string, userId?: string): Promise<Response[]> {
@@ -18,7 +26,7 @@ export class PgResponseRepository implements ResponseRepository {
       }
     }
     
-    const result = await pool.query(
+    const result = await pool.query<ResponseRow>(
       'SELECT * FROM sensory_responses WHERE assessment_id = $1',
       [assessmentId]
     );
@@ -28,7 +36,7 @@ export class PgResponseRepository implements ResponseRepository {
 
   async save(response: Response, userId: string): Promise<Response> {
     // Verify that the assessment belongs to the user
-    const _s = scopedById('sensory_assessments', response.getAssessmentId(), userId);
+    const _s = scopedWriteById('sensory_assessments', response.getAssessmentId(), userId);
     const assessmentCheck = await pool.query(
       `SELECT 1 FROM sensory_assessments WHERE ${_s.where}`,
       _s.params
@@ -40,7 +48,7 @@ export class PgResponseRepository implements ResponseRepository {
     
     const id = response.getId() || uuidv7();
     
-    const result = await pool.query(
+    const result = await pool.query<ResponseRow>(
       `INSERT INTO sensory_responses (
         id, assessment_id, item_id, response
       ) VALUES ($1, $2, $3, $4) RETURNING *`,
@@ -65,7 +73,7 @@ export class PgResponseRepository implements ResponseRepository {
     if (externalClient) {
       // Verify that the assessment belongs to the user
       const assessmentId = responses[0].getAssessmentId();
-      const _s = scopedById('sensory_assessments', assessmentId, userId);
+      const _s = scopedWriteById('sensory_assessments', assessmentId, userId);
       const assessmentCheck = await externalClient.query(`SELECT 1 FROM sensory_assessments WHERE ${_s.where}`, _s.params);
       if (assessmentCheck.rows.length === 0) {
         throw new NotFoundError('Avaliação', assessmentId);
@@ -73,11 +81,11 @@ export class PgResponseRepository implements ResponseRepository {
 
       // Single batched INSERT
       const { values, params } = this.buildBatchInsertValues(responses);
-      const result = await externalClient.query(
+      const result = await externalClient.query<ResponseRow>(
         `INSERT INTO sensory_responses (id, assessment_id, item_id, response) VALUES ${values.join(', ')} RETURNING *`,
         params
       );
-      return result.rows.map((row: any) => this.mapRowToResponse(row));
+      return result.rows.map((row) => this.mapRowToResponse(row));
     }
 
     // Stand-alone path: manage our own transaction
@@ -87,7 +95,7 @@ export class PgResponseRepository implements ResponseRepository {
 
       // Verify that the assessment belongs to the user
       const assessmentId = responses[0].getAssessmentId();
-      const _s = scopedById('sensory_assessments', assessmentId, userId);
+      const _s = scopedWriteById('sensory_assessments', assessmentId, userId);
       const assessmentCheck = await client.query(`SELECT 1 FROM sensory_assessments WHERE ${_s.where}`, _s.params);
       if (assessmentCheck.rows.length === 0) {
         throw new NotFoundError('Avaliação', assessmentId);
@@ -95,13 +103,13 @@ export class PgResponseRepository implements ResponseRepository {
 
       // Single batched INSERT
       const { values, params } = this.buildBatchInsertValues(responses);
-      const result = await client.query(
+      const result = await client.query<ResponseRow>(
         `INSERT INTO sensory_responses (id, assessment_id, item_id, response) VALUES ${values.join(', ')} RETURNING *`,
         params
       );
 
       await client.query('COMMIT');
-      return result.rows.map((row: any) => this.mapRowToResponse(row));
+      return result.rows.map((row) => this.mapRowToResponse(row));
     } catch (error) {
       await client.query('ROLLBACK');
       throw error;
@@ -112,7 +120,7 @@ export class PgResponseRepository implements ResponseRepository {
 
   async delete(id: string, userId: string): Promise<void> {
     // First get the assessment_id for this response
-    const responseQuery = await pool.query(
+    const responseQuery = await pool.query<{ assessment_id: string }>(
       'SELECT assessment_id FROM sensory_responses WHERE id = $1',
       [id]
     );
@@ -124,8 +132,8 @@ export class PgResponseRepository implements ResponseRepository {
     const assessmentId = responseQuery.rows[0].assessment_id;
     
     // Verify that the assessment belongs to the user
-    const _s = scopedById('sensory_assessments', assessmentId, userId);
-      const assessmentCheck = await pool.query(`SELECT 1 FROM sensory_assessments WHERE ${_s.where}`, _s.params);
+    const _s = scopedWriteById('sensory_assessments', assessmentId, userId);
+    const assessmentCheck = await pool.query(`SELECT 1 FROM sensory_assessments WHERE ${_s.where}`, _s.params);
     
     if (assessmentCheck.rows.length === 0) {
       throw new NotFoundError('Avaliação', assessmentId);
@@ -138,8 +146,8 @@ export class PgResponseRepository implements ResponseRepository {
     const queryable = externalClient ?? pool;
 
     // Verify that the assessment belongs to the user
-    const _s = scopedById('sensory_assessments', assessmentId, userId);
-      const assessmentCheck = await queryable.query(`SELECT 1 FROM sensory_assessments WHERE ${_s.where}`, _s.params);
+    const _s = scopedWriteById('sensory_assessments', assessmentId, userId);
+    const assessmentCheck = await queryable.query(`SELECT 1 FROM sensory_assessments WHERE ${_s.where}`, _s.params);
 
     if (assessmentCheck.rows.length === 0) {
       throw new NotFoundError('Avaliação', assessmentId);
@@ -152,7 +160,7 @@ export class PgResponseRepository implements ResponseRepository {
     // When an external client (shared transaction) is provided, skip
     // local transaction management — the caller owns BEGIN/COMMIT/ROLLBACK.
     if (externalClient) {
-      const _s = scopedById('sensory_assessments', assessmentId, userId);
+      const _s = scopedWriteById('sensory_assessments', assessmentId, userId);
       const assessmentCheck = await externalClient.query(`SELECT 1 FROM sensory_assessments WHERE ${_s.where}`, _s.params);
       if (assessmentCheck.rows.length === 0) {
         throw new NotFoundError('Avaliação', assessmentId);
@@ -175,7 +183,7 @@ export class PgResponseRepository implements ResponseRepository {
     try {
       await client.query('BEGIN');
 
-      const _s = scopedById('sensory_assessments', assessmentId, userId);
+      const _s = scopedWriteById('sensory_assessments', assessmentId, userId);
       const assessmentCheck = await client.query(`SELECT 1 FROM sensory_assessments WHERE ${_s.where}`, _s.params);
       if (assessmentCheck.rows.length === 0) {
         throw new NotFoundError('Avaliação', assessmentId);
@@ -212,7 +220,7 @@ export class PgResponseRepository implements ResponseRepository {
     return { values, params };
   }
 
-  private mapRowToResponse(row: any): Response {
+  private mapRowToResponse(row: ResponseRow): Response {
     return new Response(
       row.assessment_id,
       Number(row.item_id), // a coluna é VARCHAR; o domínio e o front comparam por número

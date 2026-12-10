@@ -1,5 +1,3 @@
-BEGIN;
-
 CREATE TABLE education_plans (
   id UUID PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -46,5 +44,3 @@ CREATE TRIGGER set_education_plans_updated_at
 CREATE TRIGGER set_school_communications_updated_at
   BEFORE UPDATE ON school_communications
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
-
-COMMIT;

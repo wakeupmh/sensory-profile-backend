@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import { currentScope } from '../../infrastructure/database/requestScope';
 
 export interface SearchChildResult {
   id: string;
@@ -60,36 +61,45 @@ export class SearchService {
     // um valor que casa com tudo quando não há recorte — mais simples que
     // montar três SQLs condicionalmente e errar a numeração dos parâmetros.
     const childFilter = childId ?? null;
+    const { careTeamChildIds, restrictedToChildId } = currentScope();
+    const grantedChildIds = !restrictedToChildId && careTeamChildIds?.length ? careTeamChildIds : null;
+
+    const params = grantedChildIds
+      ? [userId, pattern, RESULTS_PER_CATEGORY, childFilter, grantedChildIds]
+      : [userId, pattern, RESULTS_PER_CATEGORY, childFilter];
+
+    const scopeClause = (userCol: string, childCol: string) =>
+      grantedChildIds ? `(${userCol} = $1 OR ${childCol} = ANY($5::uuid[]))` : `${userCol} = $1`;
 
     const [childrenResult, logsResult, documentsResult] = await Promise.all([
       this.pool.query(
         `SELECT id, name
          FROM children
-         WHERE user_id = $1 AND name ILIKE $2 ESCAPE '\\'
+         WHERE ${scopeClause('user_id', 'id')} AND name ILIKE $2 ESCAPE '\\'
            AND ($4::uuid IS NULL OR id = $4)
          ORDER BY name
          LIMIT $3`,
-        [userId, pattern, RESULTS_PER_CATEGORY, childFilter],
+        params,
       ),
       this.pool.query(
         `SELECT dl.id, dl.child_id, c.name AS child_name, dl.log_type, dl.occurred_at, dl.notes
          FROM daily_logs dl
          JOIN children c ON c.id = dl.child_id
-         WHERE dl.user_id = $1 AND dl.notes ILIKE $2 ESCAPE '\\'
+         WHERE ${scopeClause('dl.user_id', 'dl.child_id')} AND dl.notes ILIKE $2 ESCAPE '\\'
            AND ($4::uuid IS NULL OR dl.child_id = $4)
          ORDER BY dl.occurred_at DESC
          LIMIT $3`,
-        [userId, pattern, RESULTS_PER_CATEGORY, childFilter],
+        params,
       ),
       this.pool.query(
         `SELECT d.id, d.child_id, c.name AS child_name, d.title, d.created_at
          FROM documents d
          JOIN children c ON c.id = d.child_id
-         WHERE d.user_id = $1 AND (d.title ILIKE $2 ESCAPE '\\' OR d.description ILIKE $2 ESCAPE '\\')
+         WHERE ${scopeClause('d.user_id', 'd.child_id')} AND (d.title ILIKE $2 ESCAPE '\\' OR d.description ILIKE $2 ESCAPE '\\')
            AND ($4::uuid IS NULL OR d.child_id = $4)
          ORDER BY d.created_at DESC
          LIMIT $3`,
-        [userId, pattern, RESULTS_PER_CATEGORY, childFilter],
+        params,
       ),
     ]);
 

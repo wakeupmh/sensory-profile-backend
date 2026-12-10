@@ -10,7 +10,7 @@ import {
   listSharesQuerySchema,
   generateAISummarySchema,
 } from '../validations/consolidatedReportValidation';
-import { assertValidId, requireUserId } from './controllerUtils';
+import { assertValidId, requireOwnUserId, requireUserId } from './controllerUtils';
 import { jsonResponse } from '../utils/response';
 
 export class ConsolidatedReportController {
@@ -29,7 +29,7 @@ export class ConsolidatedReportController {
   });
 
   createShare = asyncHandler(async (req: Request, res: Response) => {
-    const userId = requireUserId(req);
+    const userId = requireOwnUserId(req);
     const parsed = createShareSchema.parse(req.body);
     logger.info(`[consolidatedReport.createShare] userId=${userId} childId=${parsed.childId}`);
     const share = await this.shareService.createShare(userId, parsed.childId, parsed.expiresInDays, parsed.periodDays);
@@ -40,7 +40,7 @@ export class ConsolidatedReportController {
   });
 
   listShares = asyncHandler(async (req: Request, res: Response) => {
-    const userId = requireUserId(req);
+    const userId = requireOwnUserId(req);
     const parsed = listSharesQuerySchema.parse(req.query);
     logger.info(`[consolidatedReport.listShares] userId=${userId} childId=${parsed.childId}`);
     const shares = await this.shareService.listShares(userId, parsed.childId);
@@ -52,7 +52,7 @@ export class ConsolidatedReportController {
    * deixou de carregá-los todos; este endpoint entrega um de cada vez.
    */
   revealShareToken = asyncHandler(async (req: Request, res: Response) => {
-    const userId = requireUserId(req);
+    const userId = requireOwnUserId(req);
     const { id } = req.params;
     assertValidId(id, 'share ID');
     const share = await this.shareService.getOwnShare(id, userId);
@@ -60,7 +60,7 @@ export class ConsolidatedReportController {
   });
 
   deleteShare = asyncHandler(async (req: Request, res: Response) => {
-    const userId = requireUserId(req);
+    const userId = requireOwnUserId(req);
     const { id } = req.params;
     assertValidId(id);
     logger.info(`[consolidatedReport.deleteShare] userId=${userId} id=${id}`);

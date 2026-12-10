@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { transcriptionLimiter } from '../middleware/rateLimiters';
+import { transcriptionLimiter, uploadUrlLimiter } from '../middleware/rateLimiters';
 import { authMiddleware } from '../middleware/authMiddleware';
 import pool from '../../../infrastructure/database/connection';
 
@@ -20,7 +20,7 @@ const router = Router();
 // errada. O ditado é sempre de quem falou.
 router.use(authMiddleware);
 
-router.post('/', controller.create.bind(controller));
+router.post('/', uploadUrlLimiter, controller.create.bind(controller));
 router.post('/:id/transcribe', transcriptionLimiter, controller.start.bind(controller));
 router.get('/:id', controller.getById.bind(controller));
 

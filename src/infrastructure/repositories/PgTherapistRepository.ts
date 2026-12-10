@@ -1,4 +1,5 @@
 import pool from '../database/connection';
+import { currentScope } from '../database/requestScope';
 import { Therapist, TherapistProps, TherapyType } from '../../domain/entities/Therapist';
 import {
   TherapistRepository,
@@ -38,12 +39,34 @@ export class PgTherapistRepository implements TherapistRepository {
   }
 
   async findById(id: string, userId: string): Promise<Therapist | null> {
+    const { restrictedToChildId } = currentScope();
+    if (restrictedToChildId) {
+      const result = await pool.query(
+        `SELECT t.* FROM therapists t
+         INNER JOIN therapy_sessions ts ON ts.therapist_id = t.id
+         WHERE t.id = $1 AND t.user_id = $2 AND ts.child_id = $3 AND ts.user_id = $2
+         LIMIT 1`,
+        [id, userId, restrictedToChildId],
+      );
+      return result.rows.length === 0 ? null : this.toEntity(result.rows[0]);
+    }
     const { sql, params } = TABLE.selectById(id, userId);
     const result = await pool.query(sql, params);
     return result.rows.length === 0 ? null : this.toEntity(result.rows[0]);
   }
 
   async findAllByUser(userId: string): Promise<Therapist[]> {
+    const { restrictedToChildId } = currentScope();
+    if (restrictedToChildId) {
+      const result = await pool.query(
+        `SELECT DISTINCT t.* FROM therapists t
+         INNER JOIN therapy_sessions ts ON ts.therapist_id = t.id
+         WHERE t.user_id = $1 AND ts.child_id = $2 AND ts.user_id = $1
+         ORDER BY t.name ASC`,
+        [userId, restrictedToChildId],
+      );
+      return result.rows.map((row) => this.toEntity(row));
+    }
     const result = await pool.query(
       `SELECT * FROM therapists WHERE user_id = $1 ORDER BY name ASC`,
       [userId],

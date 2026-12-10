@@ -11,10 +11,15 @@ import path from 'path';
 import pool from '../src/infrastructure/database/connection';
 
 const MIGRATIONS_DIR = path.join(__dirname, '..', 'migrations');
+const MIGRATION_LOCK_ID = 839201745;
 
 async function run(): Promise<void> {
   const client = await pool.connect();
+  let lockAcquired = false;
   try {
+    await client.query('SELECT pg_advisory_lock($1)', [MIGRATION_LOCK_ID]);
+    lockAcquired = true;
+
     await client.query(`
       CREATE TABLE IF NOT EXISTS schema_migrations (
         filename TEXT PRIMARY KEY,
@@ -55,6 +60,9 @@ async function run(): Promise<void> {
 
     console.log(`Applied ${pending.length} migration(s).`);
   } finally {
+    if (lockAcquired) {
+      await client.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK_ID]).catch(() => undefined);
+    }
     client.release();
     await pool.end();
   }

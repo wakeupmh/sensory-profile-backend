@@ -31,6 +31,13 @@ export const CHILD_SCOPED_TABLES = new Set([
   'therapy_sessions',
 ]);
 
+const GOVERNANCE_TABLES = new Set([
+  'access_logs',
+  'caregiver_shares',
+  'child_shares',
+  'report_shares',
+]);
+
 /**
  * Lista de crianças concedidas que DEVE entrar no predicado desta consulta —
  * ou `undefined` quando não entra nenhuma.
@@ -42,14 +49,17 @@ export const CHILD_SCOPED_TABLES = new Set([
  *   responsável sem equipe, e o SQL emitido continua sendo, letra por letra,
  *   o de antes do care team existir;
  * - tabela sem `child_id`: `undefined`. Não há o que conceder ali;
+ * - tabela de governança/compartilhamento: `undefined`. Care team nunca
+ *   ganha acesso a tabelas de compartilhamento ou trilha de auditoria;
  * - sob delegação: `undefined`. A DELEGAÇÃO ESTREITA, NUNCA ALARGA — a
  *   requisição já está presa a uma única criança, cujas linhas pertencem ao
  *   dono sob o qual a consulta corre, então a disjunção não alcançaria nenhuma
  *   linha a mais; só afrouxaria o predicado do dono por nada.
  */
-function grantedChildIds(childScoped: boolean): string[] | undefined {
+function grantedChildIds(childScoped: boolean, table?: string): string[] | undefined {
   const { restrictedToChildId, careTeamChildIds } = currentScope();
   if (restrictedToChildId || !childScoped) return undefined;
+  if (table && GOVERNANCE_TABLES.has(table)) return undefined;
   return careTeamChildIds && careTeamChildIds.length > 0 ? careTeamChildIds : undefined;
 }
 
@@ -64,12 +74,8 @@ function ownerOrGranted(userIndex: number, grantsIndex: number): string {
 }
 
 /**
- * Predicado para buscar/alterar UM registro pelo id, já com o escopo da
+ * Predicado para buscar UM registro pelo id (leitura), já com o escopo da
  * requisição aplicado.
- *
- * Escrever `WHERE id = $1 AND user_id = $2` à mão era o buraco: sob delegação
- * o `user_id` é o do DONO, então um cuidador convidado para uma criança
- * alcançava qualquer registro das outras crianças dele bastando saber o id.
  */
 export function scopedById(
   table: string,
@@ -88,15 +94,67 @@ export function scopedById(
       nextIndex: i + 3,
     };
   }
-  // Concessão do care team: o profissional convidado não é o dono de linha
-  // nenhuma, então sem esta disjunção ele não alcança o registro nem sabendo
-  // o id — e com ela alcança SÓ as crianças concedidas. Vale para ler e para
-  // escrever, porque é o mesmo predicado que o `update` e o `delete` usam.
-  const granted = grantedChildIds(childScoped);
+  const granted = grantedChildIds(childScoped, table);
   if (granted) {
     return {
       where: `id = $${i} AND ${ownerOrGranted(i + 1, i + 2)}`,
       params: [id, userId, granted],
+      nextIndex: i + 3,
+    };
+  }
+  return { where: `id = $${i} AND user_id = $${i + 1}`, params: [id, userId], nextIndex: i + 2 };
+}
+
+/**
+ * Predicado para ALTERAR ou APAGAR um registro pelo id.
+ * Sob concessão do care team, restringe a escrita ao próprio autor
+ * (`author_user_id = actingUserId`), impedindo que um membro altere ou apague
+ * registros criados pelos pais ou por outros profissionais.
+ */
+export function scopedWriteById(
+  table: string,
+  id: string,
+  userId: string,
+  startIndex = 1,
+): { where: string; params: unknown[]; nextIndex: number } {
+  const { restrictedToChildId, actingUserId } = currentScope();
+  const i = startIndex;
+  const childScoped = CHILD_SCOPED_TABLES.has(table);
+  if (restrictedToChildId && childScoped) {
+    return {
+      where: `id = $${i} AND user_id = $${i + 1} AND child_id = $${i + 2}`,
+      params: [id, userId, restrictedToChildId],
+      nextIndex: i + 3,
+    };
+  }
+  const granted = grantedChildIds(childScoped, table);
+  if (granted && actingUserId) {
+    return {
+      where: `id = $${i} AND (user_id = $${i + 1} OR (child_id = ANY($${i + 2}::uuid[]) AND author_user_id = $${i + 3}))`,
+      params: [id, userId, granted, actingUserId],
+      nextIndex: i + 4,
+    };
+  }
+  return { where: `id = $${i} AND user_id = $${i + 1}`, params: [id, userId], nextIndex: i + 2 };
+}
+
+/**
+ * Predicado estritamente do dono (sem expansão para care team).
+ * Usado em tabelas de governança/compartilhamento e operações exclusivas do titular.
+ */
+export function scopedOwnerById(
+  table: string,
+  id: string,
+  userId: string,
+  startIndex = 1,
+): { where: string; params: unknown[]; nextIndex: number } {
+  const { restrictedToChildId } = currentScope();
+  const i = startIndex;
+  const childScoped = CHILD_SCOPED_TABLES.has(table);
+  if (restrictedToChildId && childScoped) {
+    return {
+      where: `id = $${i} AND user_id = $${i + 1} AND child_id = $${i + 2}`,
+      params: [id, userId, restrictedToChildId],
       nextIndex: i + 3,
     };
   }

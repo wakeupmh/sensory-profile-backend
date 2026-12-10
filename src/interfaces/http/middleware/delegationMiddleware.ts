@@ -50,10 +50,23 @@ function childIdFromPath(req: Request): string | undefined {
   return candidate && UUID_REGEX.test(candidate) ? candidate : undefined;
 }
 
-function extractRequestedChildId(req: Request): string | undefined {
-  const fromBody = req.body && typeof req.body.childId === 'string' ? req.body.childId : undefined;
-  const fromQuery = typeof req.query.childId === 'string' ? req.query.childId : undefined;
-  return childIdFromPath(req) ?? fromBody ?? fromQuery;
+function extractRequestedChildIds(req: Request): string[] {
+  const ids: string[] = [];
+  const fromPath = childIdFromPath(req);
+  if (fromPath) ids.push(fromPath);
+  if (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) {
+    if (typeof req.body.childId === 'string') ids.push(req.body.childId);
+    if (
+      req.body.child &&
+      typeof req.body.child === 'object' &&
+      !Array.isArray(req.body.child) &&
+      typeof req.body.child.id === 'string'
+    ) {
+      ids.push(req.body.child.id);
+    }
+  }
+  if (typeof req.query.childId === 'string') ids.push(req.query.childId);
+  return ids;
 }
 
 /**
@@ -74,8 +87,8 @@ function extractRequestedChildId(req: Request): string | undefined {
  * to child A could put child B's id (the same owner's other child) in the
  * request body/query/params and read or write B's data, which they were
  * never granted. This middleware rejects (403) any request whose explicit
- * `childId` (body, query, or :childId route param) does not match the
- * delegated one. Routes that reference "a child" via some other field name
+ * `childId` (body, body.child.id, query, or :childId route param) does not match
+ * the delegated one. Routes that reference "a child" via some other field name
  * (e.g. a resource's own :id) are not covered by this generic check and
  * need their own explicit guard — see ChildController for the one place
  * (`/api/children/:id`) where that applies today.
@@ -103,10 +116,11 @@ export function createDelegationMiddleware(
         return next(new AuthorizationError('Você não tem vínculo de cuidador com esta criança'));
       }
 
-      const requestedChildId = extractRequestedChildId(req);
-      if (requestedChildId && requestedChildId !== childId) {
+      const requestedChildIds = extractRequestedChildIds(req);
+      if (requestedChildIds.some((id) => id !== childId)) {
         return next(new AuthorizationError('O acesso delegado não cobre esta criança'));
       }
+      const requestedChildId = requestedChildIds[0];
 
       req.effectiveUserId = ownerUserId;
       req.delegatedChildId = childId;

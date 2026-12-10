@@ -1,0 +1,13 @@
+.git
+.github
+.env*
+node_modules
+dist
+logs
+*.pdf
+__tests__
+**/*.test.ts
+**/*.int.test.ts
+coverage
+README.md
+docs

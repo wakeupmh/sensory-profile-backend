@@ -183,6 +183,37 @@ describe('createDelegationMiddleware', () => {
     expect((next as jest.Mock).mock.calls[0][0]).toBeInstanceOf(AuthorizationError);
   });
 
+  test('requested nested body.child.id mismatching the delegated one is rejected', async () => {
+    const resolve = jest.fn().mockResolvedValue(OWNER_ID);
+    const middleware = createDelegationMiddleware(makeService(resolve), makeAccessLogService());
+    const req = makeReq({
+      header: jest.fn().mockReturnValue(VALID_CHILD_ID),
+      method: 'POST',
+      body: { child: { id: OTHER_CHILD_ID, name: 'Other' } },
+    });
+    const next = jest.fn() as unknown as NextFunction;
+
+    await middleware(req, makeRes(), next);
+
+    expect((next as jest.Mock).mock.calls[0][0]).toBeInstanceOf(AuthorizationError);
+  });
+
+  test('matching query.childId with mismatched body.child.id is rejected', async () => {
+    const resolve = jest.fn().mockResolvedValue(OWNER_ID);
+    const middleware = createDelegationMiddleware(makeService(resolve), makeAccessLogService());
+    const req = makeReq({
+      header: jest.fn().mockReturnValue(VALID_CHILD_ID),
+      method: 'POST',
+      query: { childId: VALID_CHILD_ID },
+      body: { child: { id: OTHER_CHILD_ID, name: 'Other' } },
+    });
+    const next = jest.fn() as unknown as NextFunction;
+
+    await middleware(req, makeRes(), next);
+
+    expect((next as jest.Mock).mock.calls[0][0]).toBeInstanceOf(AuthorizationError);
+  });
+
   test('requested childId matching the delegated one is allowed', async () => {
     const resolve = jest.fn().mockResolvedValue(OWNER_ID);
     const middleware = createDelegationMiddleware(makeService(resolve), makeAccessLogService());

@@ -28,6 +28,27 @@ const JWKS = createRemoteJWKSet(
 // was added, not necessarily immediately.
 const userProfileRepository = new PgUserProfileRepository();
 
+const EMAIL_UPSERT_TTL_MS = 10 * 60 * 1000;
+const EMAIL_CACHE_MAX_SIZE = 5000;
+const recentEmailUpserts = new Map<string, number>();
+
+function shouldUpsertEmail(userId: string, email: string, now = Date.now()): boolean {
+  const key = `${userId}:${email}`;
+  const expiresAt = recentEmailUpserts.get(key);
+  if (expiresAt !== undefined && expiresAt > now) {
+    return false;
+  }
+  if (recentEmailUpserts.size >= EMAIL_CACHE_MAX_SIZE) {
+    // Evict oldest entry (Map preserves insertion order)
+    const firstKey = recentEmailUpserts.keys().next().value;
+    if (firstKey !== undefined) {
+      recentEmailUpserts.delete(firstKey);
+    }
+  }
+  recentEmailUpserts.set(key, now + EMAIL_UPSERT_TTL_MS);
+  return true;
+}
+
 export const authMiddleware = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   const authHeader = req.headers.authorization;
   if (!authHeader?.startsWith('Bearer ')) {
@@ -47,8 +68,9 @@ export const authMiddleware = async (req: Request, res: Response, next: NextFunc
     }
     req.userId = payload.sub;
 
-    if (typeof payload.email === 'string') {
+    if (typeof payload.email === 'string' && shouldUpsertEmail(payload.sub, payload.email)) {
       userProfileRepository.upsertEmail(payload.sub, payload.email).catch((error) => {
+        recentEmailUpserts.delete(`${payload.sub}:${payload.email}`);
         logger.warn('[authMiddleware] failed to upsert user profile email', {
           error: error instanceof Error ? error.message : String(error),
         });

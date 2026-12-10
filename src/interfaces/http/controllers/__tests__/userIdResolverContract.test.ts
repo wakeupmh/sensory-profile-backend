@@ -18,8 +18,10 @@ import { Request } from 'express';
 
 import { CareTeamController } from '../CareTeamController';
 import { ClinicController } from '../ClinicController';
+import { TherapistController } from '../TherapistController';
 import { CareTeamService } from '../../../../application/services/CareTeamService';
 import { ClinicService } from '../../../../application/services/ClinicService';
+import { TherapistService } from '../../../../application/services/TherapistService';
 import {
   CHILD,
   CRUD_CASES,
@@ -91,7 +93,21 @@ const OWN_USER_CASES: CaseDef[] = [
       acceptInvitation: { body: { token: TOKEN } },
     },
   },
+  {
+    controller: 'TherapistController',
+    build: (calls) =>
+      new TherapistController(
+        makeServiceStub({ create: { id: ID }, update: { id: ID }, remove: undefined }, calls) as unknown as TherapistService,
+      ) as unknown as Handlers,
+    reqs: {
+      create: { body: { name: 'Ana', specialty: 'ot', email: 'ana@example.com' } },
+      update: { params: { id: ID }, body: { name: 'Ana Beatriz', phone: null } },
+      remove: { params: { id: ID } },
+    },
+  },
 ];
+
+const THERAPIST_OWN_OPS = new Set(['create', 'update', 'remove']);
 
 function endpointsOf(cases: CaseDef[]): Array<[string, string, CaseDef, Partial<Request>]> {
   return cases.flatMap((testCase) =>
@@ -102,7 +118,10 @@ function endpointsOf(cases: CaseDef[]): Array<[string, string, CaseDef, Partial<
 }
 
 describe('requireUserId endpoints resolve delegation to the owner', () => {
-  test.each(endpointsOf(CRUD_CASES))('%s.%s', async (_controller, _op, testCase, req) => {
+  const userIdEndpoints = endpointsOf(CRUD_CASES).filter(
+    ([controller, op]) => !(controller === 'TherapistController' && THERAPIST_OWN_OPS.has(op)),
+  );
+  test.each(userIdEndpoints)('%s.%s', async (_controller, _op, testCase, req) => {
     const calls: ServiceCall[] = [];
     const record = await runHandler(testCase.build(calls)[_op], delegated(req), calls);
 

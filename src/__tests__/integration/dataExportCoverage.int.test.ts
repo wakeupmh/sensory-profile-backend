@@ -1,0 +1,66 @@
+/**
+ * Guard test for LGPD Art. 18 §1 (portabilidade / DataExportService) coverage.
+ *
+ * Reads all CREATE TABLE statements from migrations/*.sql and verifies that
+ * every table is either queried by DataExportService (CHILD_LINKED_QUERIES,
+ * ACCOUNT_LEVEL_QUERIES, or children) or explicitly documented as excluded.
+ */
+
+import fs from 'fs';
+import path from 'path';
+import {
+  ACCOUNT_LEVEL_QUERIES,
+  CHILD_LINKED_QUERIES,
+} from 'application/services/DataExportService';
+
+const MIGRATIONS_DIR = path.resolve(__dirname, '../../../migrations');
+
+const INTENTIONALLY_EXCLUDED = new Set([
+  // Legacy share-grant metadata tables (token-bearing; not clinical/child content)
+  'anamnese_shares',
+  'assessment_shares',
+]);
+
+function extractTablesFromMigrations(): string[] {
+  const files = fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
+  const tables = new Set<string>();
+  const createTableRegex = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_]+)/gi;
+
+  for (const file of files) {
+    const sql = fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8');
+    let match: RegExpExecArray | null;
+    while ((match = createTableRegex.exec(sql)) !== null) {
+      tables.add(match[1].toLowerCase());
+    }
+  }
+  return Array.from(tables).sort();
+}
+
+describe('DataExportService schema coverage (LGPD Art. 18 §1)', () => {
+  test('every table in migrations/ is covered by DataExportService or explicitly excluded', () => {
+    const allSql = [
+      'FROM children',
+      ...Object.values(CHILD_LINKED_QUERIES),
+      ...Object.values(ACCOUNT_LEVEL_QUERIES),
+    ].join('\n');
+
+    const tables = extractTablesFromMigrations();
+    expect(tables.length).toBeGreaterThan(0);
+
+    const missing: string[] = [];
+    for (const table of tables) {
+      if (INTENTIONALLY_EXCLUDED.has(table)) continue;
+      const tableRegex = new RegExp(`\\b${table}\\b`, 'i');
+      if (!tableRegex.test(allSql)) {
+        missing.push(table);
+      }
+    }
+
+    expect(missing).toEqual([]);
+  });
+
+  test('report_shares export query never selects raw bearer token', () => {
+    expect(CHILD_LINKED_QUERIES.reportShares).not.toContain('SELECT *');
+    expect(CHILD_LINKED_QUERIES.reportShares).not.toMatch(/\btoken\b/i);
+  });
+});
