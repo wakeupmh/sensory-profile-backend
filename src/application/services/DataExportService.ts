@@ -87,6 +87,7 @@ export const CHILD_LINKED_QUERIES = {
   goals: `SELECT * FROM goals WHERE user_id = $1 AND child_id = $2 ORDER BY created_at`,
   goalProgressEntries: `SELECT gpe.* FROM goal_progress_entries gpe JOIN goals g ON g.id = gpe.goal_id
      WHERE g.user_id = $1 AND g.child_id = $2 ORDER BY gpe.created_at`,
+  learnings: `SELECT * FROM learnings WHERE user_id = $1 AND child_id = $2 ORDER BY learned_at`,
   documents: `SELECT * FROM documents WHERE user_id = $1 AND child_id = $2 ORDER BY created_at`,
   aiSummaries: `SELECT * FROM ai_summaries WHERE user_id = $1 AND child_id = $2 ORDER BY created_at`,
   professionalNotes: `SELECT * FROM professional_notes WHERE author_user_id = $1 AND child_id = $2 ORDER BY created_at`,

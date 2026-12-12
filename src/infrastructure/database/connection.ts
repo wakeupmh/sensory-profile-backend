@@ -1,3 +1,4 @@
+import fs from 'fs';
 import { Pool, types } from 'pg';
 import dotenv from 'dotenv';
 
@@ -11,19 +12,73 @@ types.setTypeParser(types.builtins.DATE, (value: string) => value);
 const parsedPoolMax = Number.parseInt(process.env.DB_POOL_MAX ?? '', 10);
 const poolMax = Number.isFinite(parsedPoolMax) && parsedPoolMax > 0 ? parsedPoolMax : 20;
 
+export type SslConfig = false | { rejectUnauthorized: true; ca?: string };
+
+export function resolveSslCa(rawCa: string | undefined): string | undefined {
+  if (!rawCa) return undefined;
+  const trimmed = rawCa.trim();
+  if (!trimmed) return undefined;
+
+  if (trimmed.includes('-----BEGIN ')) {
+    return trimmed.replace(/\\n/g, '\n');
+  }
+
+  const content = fs.readFileSync(trimmed, 'utf8').trim();
+  if (!content) {
+    throw new Error(`DB_SSL_CA file is empty: ${trimmed}`);
+  }
+  return content;
+}
+
+export function resolveSslConfig(env: NodeJS.ProcessEnv = process.env): SslConfig {
+  if (env.NODE_ENV !== 'production') {
+    return false;
+  }
+
+  const ca = resolveSslCa(env.DB_SSL_CA);
+  return {
+    rejectUnauthorized: true,
+    ...(ca ? { ca } : {}),
+  };
+}
+
+export function sanitizeConnectionString(
+  connectionString: string | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  if (!connectionString || env.NODE_ENV !== 'production') {
+    return connectionString;
+  }
+
+  try {
+    const parsed = new URL(connectionString);
+    // pg's ConnectionParameters merges parse(connectionString) over explicit pool options,
+    // and pg-connection-string resets `ssl` whenever `sslmode` or `ssl` is present in the URL,
+    // which would silently discard `rejectUnauthorized: true` and `ca`.
+    let modified = false;
+    for (const param of ['sslmode', 'ssl']) {
+      if (parsed.searchParams.has(param)) {
+        parsed.searchParams.delete(param);
+        modified = true;
+      }
+    }
+    return modified ? parsed.toString() : connectionString;
+  } catch {
+    return connectionString;
+  }
+}
+
 const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
+  connectionString: sanitizeConnectionString(process.env.DATABASE_URL),
   max: poolMax,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 10000,
   // Conexões ociosas não seguram o processo aberto (encerramento e jest).
   allowExitOnIdle: true,
-  // Only production (Render's managed Postgres) requires SSL. Forcing an SSL
-  // handshake in other environments breaks against servers that don't offer
+  // Only production (managed Postgres / Supabase / RDS) requires SSL. Forcing an
+  // SSL handshake in other environments breaks against servers that don't offer
   // it at all — e.g. the plain postgres:16 service container used by CI.
-  ssl: process.env.NODE_ENV === 'production'
-    ? { rejectUnauthorized: true }
-    : false,
+  ssl: resolveSslConfig(),
 });
 
 export default pool;

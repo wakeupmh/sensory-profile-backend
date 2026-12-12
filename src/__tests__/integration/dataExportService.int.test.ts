@@ -95,7 +95,7 @@ describe('DataExportService', () => {
       // passed with tables silently missing from the export, which is the one
       // thing this assertion exists to catch. Bump it deliberately when a
       // table is added to CHILD_LINKED_QUERIES.
-      expect(scopedCalls.length).toBe(25);
+      expect(scopedCalls.length).toBe(26);
     });
 
     test('omits raw bearer report_shares.token from exported queries', async () => {

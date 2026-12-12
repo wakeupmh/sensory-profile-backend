@@ -1,0 +1,23 @@
+# Example Terraform variables (never commit real secrets).
+# Supply sensitive values via TF_VAR_* environment variables or a gitignored terraform.tfvars.
+
+name       = "sensory-profile"
+aws_region = "us-east-1"
+# aws_profile = "personal"
+
+# Set to false on initial apply before pushing the first linux/amd64 image to ECR:
+enable_apprunner  = true
+backend_image_tag = "latest"
+
+# External Supabase configuration (recommended: IPv4 Session Pooler on port 5432, NOT :6543):
+# database_url       = "postgresql://postgres.<ref>:<password>@aws-0-us-east-1.pooler.supabase.com:5432/postgres?sslmode=require"
+# supabase_url       = "https://<ref>.supabase.co"
+# db_ssl_ca          = "<contents-of-supabase-prod-ca-2021.crt>"
+# email_from_address = "lembretes@example.com"
+# vapid_public_key   = "<generated-with-npx-web-push-generate-vapid-keys>"
+# vapid_private_key  = "<generated-with-npx-web-push-generate-vapid-keys>"
+# vapid_subject      = "mailto:contato@example.com"
+# cron_secret        = null # auto-generated if omitted
+
+# Optional AWS RDS fallback (creates 2-AZ VPC + db.t4g.micro PostgreSQL 16 + App Runner VPC connector):
+provision_rds = false

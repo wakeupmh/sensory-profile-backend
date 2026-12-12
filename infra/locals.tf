@@ -1,0 +1,33 @@
+locals {
+  account_id            = data.aws_caller_identity.current.account_id
+  backend_name          = "${var.name}-backend"
+  documents_bucket_name = "${var.name}-documents-${local.account_id}"
+  frontend_bucket_name  = "${var.name}-front-${local.account_id}"
+
+  frontend_url = trimsuffix(
+    coalesce(var.frontend_url_override, "https://${aws_cloudfront_distribution.frontend.domain_name}"),
+    "/",
+  )
+
+  cors_origins = distinct(compact(concat([local.frontend_url], var.additional_cors_origins)))
+
+  cron_secret = coalesce(var.cron_secret, random_password.cron_secret.result)
+
+  has_explicit_database_url = var.database_url != null && var.database_url != ""
+  effective_database_url = (
+    local.has_explicit_database_url
+    ? var.database_url
+    : (
+      var.provision_rds
+      ? "postgresql://${var.rds_username}:${urlencode(random_password.rds_password[0].result)}@${aws_db_instance.postgres[0].endpoint}/${var.rds_db_name}?sslmode=require"
+      : null
+    )
+  )
+
+  has_supabase_url       = var.supabase_url != null && var.supabase_url != ""
+  has_vapid_public_key   = var.vapid_public_key != null && var.vapid_public_key != ""
+  has_vapid_private_key  = var.vapid_private_key != null && var.vapid_private_key != ""
+  has_email_from_address = var.email_from_address != null && var.email_from_address != ""
+  has_db_ssl_ca          = var.db_ssl_ca != null && var.db_ssl_ca != ""
+  has_sentry_dsn         = var.sentry_dsn != null && var.sentry_dsn != ""
+}

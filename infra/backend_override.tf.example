@@ -1,0 +1,10 @@
+# Copy to backend_override.tf after running infra/bootstrap/ to store Terraform
+# state in S3 with Terraform >= 1.10 native S3 lockfiles.
+terraform {
+  backend "s3" {
+    bucket       = "sensory-profile-tfstate-337781981254"
+    key          = "sensory-profile/terraform.tfstate"
+    region       = "us-east-1"
+    use_lockfile = true
+  }
+}
