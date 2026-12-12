@@ -2,6 +2,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import {
+  resolveIdleTimeoutMs,
+  resolvePoolMax,
   resolveSslCa,
   resolveSslConfig,
   sanitizeConnectionString,
@@ -113,6 +115,23 @@ describe('database connection SSL configuration', () => {
       expect(sanitizeConnectionString(url, { NODE_ENV: 'production' })).toBe(
         'postgresql://postgres.ref:secret@host:5432/postgres?application_name=api',
       );
+    });
+  });
+
+  describe('resolvePoolMax and resolveIdleTimeoutMs', () => {
+    it('defaults to 2 connections and 5s idle timeout inside AWS Lambda', () => {
+      const env = { AWS_LAMBDA_FUNCTION_NAME: 'sensory-profile-backend' };
+      expect(resolvePoolMax(env)).toBe(2);
+      expect(resolveIdleTimeoutMs(env)).toBe(5000);
+    });
+
+    it('defaults to 20 connections and 30s idle timeout outside Lambda', () => {
+      expect(resolvePoolMax({})).toBe(20);
+      expect(resolveIdleTimeoutMs({})).toBe(30000);
+    });
+
+    it('respects explicit DB_POOL_MAX override even in Lambda', () => {
+      expect(resolvePoolMax({ AWS_LAMBDA_FUNCTION_NAME: 'fn', DB_POOL_MAX: '4' })).toBe(4);
     });
   });
 });

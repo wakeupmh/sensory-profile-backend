@@ -9,8 +9,16 @@ dotenv.config();
 // — um dia antes no Brasil e "Invalid Date" no front. Mantém o texto do banco.
 types.setTypeParser(types.builtins.DATE, (value: string) => value);
 
-const parsedPoolMax = Number.parseInt(process.env.DB_POOL_MAX ?? '', 10);
-const poolMax = Number.isFinite(parsedPoolMax) && parsedPoolMax > 0 ? parsedPoolMax : 20;
+export function resolvePoolMax(env: NodeJS.ProcessEnv = process.env): number {
+  const parsed = Number.parseInt(env.DB_POOL_MAX ?? '', 10);
+  if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  // Serverless (Lambda) containers share a small session-pooler budget (e.g. 15 on Supabase Free).
+  return env.AWS_LAMBDA_FUNCTION_NAME ? 2 : 20;
+}
+
+export function resolveIdleTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  return env.AWS_LAMBDA_FUNCTION_NAME ? 5000 : 30000;
+}
 
 export type SslConfig = false | { rejectUnauthorized: true; ca?: string };
 
@@ -70,8 +78,8 @@ export function sanitizeConnectionString(
 
 const pool = new Pool({
   connectionString: sanitizeConnectionString(process.env.DATABASE_URL),
-  max: poolMax,
-  idleTimeoutMillis: 30000,
+  max: resolvePoolMax(),
+  idleTimeoutMillis: resolveIdleTimeoutMs(),
   connectionTimeoutMillis: 10000,
   // Conexões ociosas não seguram o processo aberto (encerramento e jest).
   allowExitOnIdle: true,

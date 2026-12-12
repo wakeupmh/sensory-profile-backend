@@ -39,6 +39,7 @@ locals {
     {
       NODE_ENV                     = "production"
       PORT                         = "3000"
+      DB_POOL_MAX                  = "2"
       AWS_LWA_PORT                 = "3000"
       AWS_LWA_READINESS_CHECK_PATH = "/health"
       AWS_S3_BUCKET                = aws_s3_bucket.documents.bucket
@@ -123,4 +124,12 @@ resource "aws_lambda_permission" "backend_url_public" {
   function_name          = aws_lambda_function.backend[0].function_name
   principal              = "*"
   function_url_auth_type = "NONE"
+}
+
+resource "aws_lambda_permission" "backend_invoke_public" {
+  count         = var.enable_backend ? 1 : 0
+  statement_id  = "FunctionURLAllowPublicInvoke"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.backend[0].function_name
+  principal     = "*"
 }
