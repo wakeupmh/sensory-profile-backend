@@ -312,6 +312,105 @@ describe('SmartFormService', () => {
     });
   });
 
+  describe('form compiler phase', () => {
+    const bedrockText = (obj: unknown) => ({
+      body: new TextEncoder().encode(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(obj) }] })),
+    });
+
+    it('keeps template parsing after the last page and starts a compile', async () => {
+      const { service, repo, bedrockSend } = makeHarness();
+      const t = makeTemplate({ pageCount: 1, pageS3Keys: ['k1'], parsedPagesCount: 0, status: 'parsing' });
+      repo.findTemplateById.mockResolvedValue(t);
+      repo.claimParsingBatch.mockResolvedValue(t);
+      bedrockSend.mockResolvedValue(
+        bedrockText({ sections: [{ id: 's', title: 'S', fields: [{ id: 'f1', label: 'Nome', type: 'text' }] }] }),
+      );
+      repo.finishParsingBatch.mockImplementation(async (_id, input) =>
+        makeTemplate({ pageCount: 1, parsedPagesCount: input.parsedPagesCount, schemaJson: input.schemaJson, status: input.status }),
+      );
+
+      const res = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+
+      expect(res.getStatus()).toBe('parsing');
+      expect(res.getSchemaJson()?.compile).toMatchObject({ status: 'pending', cursor: 0, total: 1 });
+    });
+
+    it('compiles a chunk and becomes ready; a compile failure still ends ready', async () => {
+      const { service, repo, bedrockSend } = makeHarness();
+      const schema: SmartFormSchema = {
+        sections: [{ id: 's', title: 'S', fields: [{ id: 'f1', label: 'Nome', type: 'text' }] }],
+        compile: { status: 'pending', cursor: 0, total: 1, version: 1 },
+      };
+      const t = makeTemplate({ pageCount: 1, parsedPagesCount: 1, status: 'parsing', schemaJson: schema });
+      repo.findTemplateById.mockResolvedValue(t);
+      repo.claimParsingBatch.mockResolvedValue(t);
+      repo.finishParsingBatch.mockImplementation(async (_id, input) =>
+        makeTemplate({ pageCount: 1, parsedPagesCount: input.parsedPagesCount, schemaJson: input.schemaJson, status: input.status }),
+      );
+
+      bedrockSend.mockResolvedValueOnce(
+        bedrockText({ fields: [{ id: 'f1', plainQuestion: 'Qual o nome de {crianca}?', audience: 'caregiver' }] }),
+      );
+      const ok = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+      expect(ok.getStatus()).toBe('ready');
+      expect(ok.getSchemaJson()?.sections[0].fields[0].plainQuestion).toBe('Qual o nome de {crianca}?');
+
+      bedrockSend.mockRejectedValueOnce(new Error('throttled'));
+      const failed = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+      expect(failed.getStatus()).toBe('ready');
+      expect(failed.getSchemaJson()?.compile?.status).toBe('failed');
+      expect(repo.failTemplateParsing).not.toHaveBeenCalled();
+    });
+
+    it('pre-fills today and items from the latest M-CHAT-R assessment as unverified', async () => {
+      const { service, repo, dbPool } = makeHarness();
+      const schema: SmartFormSchema = {
+        sections: [
+          {
+            id: 's',
+            title: 'S',
+            fields: [
+              { id: 'd', label: 'Data', type: 'date', autoValue: 'today' },
+              {
+                id: 'q3',
+                label: 'Item 3',
+                type: 'single_choice',
+                options: [
+                  { value: 'y', label: 'Sim' },
+                  { value: 'n', label: 'Não' },
+                ],
+                instrumentRef: { instrumentId: 'mchat-r', itemNumber: 3 },
+              },
+            ],
+          },
+        ],
+      };
+      repo.findTemplateByIdAnyOwner.mockResolvedValue(makeTemplate({ status: 'ready', schemaJson: schema }));
+      (dbPool.query as jest.Mock).mockImplementation(async (sql: string, params: unknown[]) => {
+        if (sql.includes('sensory_responses')) {
+          expect(params).toEqual([USER_ID, CHILD_ID, 'mchat-r']);
+          return { rows: [{ item_id: '3003', response: 'nao', assessment_date: new Date('2026-11-02T12:00:00Z') }] };
+        }
+        return { rows: [] };
+      });
+      jest
+        .spyOn(service as unknown as { assertChildAccess: (c: string, u: string) => Promise<string> }, 'assertChildAccess')
+        .mockResolvedValue(USER_ID);
+      repo.save.mockImplementation(async (input) =>
+        makeSubmission({ id: input.id, answersJson: input.answersJson, prefillMetaJson: input.prefillMetaJson }),
+      );
+
+      const sub = await runWithScope({ actingUserId: USER_ID }, () =>
+        service.create({ templateId: TEMPLATE_ID, childId: CHILD_ID }, USER_ID),
+      );
+
+      expect(sub.getAnswersJson().q3).toBe('n');
+      expect(sub.getAnswersJson().d).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(sub.getPrefillMetaJson().q3).toMatchObject({ prefillKey: 'assessment.item', verified: false });
+      expect(sub.getPrefillMetaJson().d).toMatchObject({ prefillKey: 'form.today' });
+    });
+  });
+
   describe('create submission + Smart Pre-fill', () => {
     it('pre-fills matching child profile, medical, education, therapy, and learnings fields', async () => {
       const { service, repo, consolidatedService, dbPool } = makeHarness();

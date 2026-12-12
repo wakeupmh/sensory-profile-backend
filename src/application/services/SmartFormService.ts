@@ -37,6 +37,17 @@ import {
 } from '../../domain/repositories/SmartFormRepository';
 import { BaseDomainService } from './BaseDomainService';
 import { ConsolidatedReportService, ConsolidatedSummary } from './ConsolidatedReportService';
+import {
+  COMPILER_SYSTEM_PROMPT,
+  COMPILE_CHUNK_SIZE,
+  INSTRUMENT_ITEM_ID_BASE,
+  applyCompileChunk,
+  buildCompileUserMessage,
+  isCompilePending,
+  mapInstrumentResponse,
+  startCompile,
+} from './smartFormCompiler';
+import { KnownInstrumentId } from '../../domain/entities/SmartFormTemplate';
 
 const DEFAULT_MODEL_ID = 'us.anthropic.claude-haiku-4-5-20251001-v1:0';
 
@@ -394,6 +405,9 @@ export class SmartFormService extends BaseDomainService<
     }
 
     const startPageIdx = claimed.getParsedPagesCount();
+    if (startPageIdx >= claimed.getPageCount()) {
+      return this.advanceCompile(claimed);
+    }
     const endPageIdx = Math.min(startPageIdx + MAX_PAGES_PER_PARSE_BATCH, claimed.getPageCount());
 
     try {
@@ -406,10 +420,15 @@ export class SmartFormService extends BaseDomainService<
         claimed.getTitle(),
       );
 
-      const nextStatus = endPageIdx >= claimed.getPageCount() ? 'ready' : 'parsing';
+      // Once every page is extracted, the template stays in `parsing` while
+      // the compiler rewrites fields in plain language (next polls).
+      const allPagesDone = endPageIdx >= claimed.getPageCount();
+      const hasFields = mergedSchema.sections.some((sec) => sec.fields.length > 0);
+      const compileNext = allPagesDone && hasFields;
+      const nextStatus = allPagesDone && !compileNext ? 'ready' : 'parsing';
       const finished = await this.smartFormRepo.finishParsingBatch(templateId, {
         parsedPagesCount: endPageIdx,
-        schemaJson: mergedSchema,
+        schemaJson: compileNext ? startCompile(mergedSchema) : mergedSchema,
         status: nextStatus,
         errorMessage: null,
       });
@@ -427,6 +446,71 @@ export class SmartFormService extends BaseDomainService<
       );
       return failed ?? claimed;
     }
+  }
+
+  /**
+   * Runs one compile chunk (plain-language rewrite) for a fully-extracted
+   * template. Compilation is an enhancement: on any failure the template is
+   * marked ready with `compile.status = 'failed'` and the classic wizard is used.
+   */
+  private async advanceCompile(claimed: SmartFormTemplate): Promise<SmartFormTemplate> {
+    const templateId = claimed.getId();
+    const schema = claimed.getSchemaJson() ?? { sections: [] };
+    const finish = (schemaJson: SmartFormSchema, status: 'parsing' | 'ready') =>
+      this.smartFormRepo.finishParsingBatch(templateId, {
+        parsedPagesCount: claimed.getPageCount(),
+        schemaJson,
+        status,
+        errorMessage: null,
+      });
+
+    if (!isCompilePending(schema)) {
+      return (await finish(schema, 'ready')) ?? claimed;
+    }
+
+    try {
+      const raw = await this.invokeCompile(schema);
+      const next = applyCompileChunk(schema, raw, COMPILE_CHUNK_SIZE);
+      return (await finish(next, next.compile?.status === 'pending' ? 'parsing' : 'ready')) ?? claimed;
+    } catch (err) {
+      logger.warn('[SmartFormService] form compile chunk failed; falling back to classic wizard', {
+        templateId,
+        cursor: schema.compile?.cursor,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      const failedSchema: SmartFormSchema = {
+        ...schema,
+        compile: { ...schema.compile!, status: 'failed' },
+      };
+      return (await finish(failedSchema, 'ready')) ?? claimed;
+    }
+  }
+
+  private async invokeCompile(schema: SmartFormSchema): Promise<unknown> {
+    const body = {
+      anthropic_version: 'bedrock-2023-05-31',
+      max_tokens: 6000,
+      system: COMPILER_SYSTEM_PROMPT,
+      messages: [
+        {
+          role: 'user',
+          content: [{ type: 'text', text: buildCompileUserMessage(schema, schema.compile?.cursor ?? 0) }],
+        },
+      ],
+    };
+    const response = await this.getBedrockClient().send(
+      new InvokeModelCommand({
+        modelId: this.getModelId(),
+        contentType: 'application/json',
+        accept: 'application/json',
+        body: JSON.stringify(body),
+      }),
+    );
+    if (!response.body) throw new Error('Resposta vazia do Bedrock');
+    const payload = JSON.parse(new TextDecoder().decode(response.body)) as BedrockClaudeResponse;
+    const rawText = payload.content?.[0]?.text;
+    if (!rawText) throw new Error('Resposta inválida do Bedrock');
+    return JSON.parse(extractJsonObjectSlice(rawText));
   }
 
   async getTemplateSourceUrls(templateId: string, userId: string): Promise<TemplateSourceUrls> {
@@ -737,6 +821,8 @@ Regras:
     const answersJson: Record<string, SmartFormAnswerValue> = {};
     const prefillMetaJson: Record<string, SmartFormPrefillEntry> = {};
 
+    await this.prefillFromCompiler(ownerUserId, childId, schema, answersJson, prefillMetaJson);
+
     const hasAnyPrefillKey = schema.sections.some((sec) =>
       sec.fields.some((f) => Boolean(f.velaPrefillKey)),
     );
@@ -854,7 +940,7 @@ Regras:
 
     for (const section of schema.sections) {
       for (const field of section.fields) {
-        if (!field.velaPrefillKey) continue;
+        if (!field.velaPrefillKey || field.id in answersJson) continue;
         const hit = prefillMap[field.velaPrefillKey];
         if (!hit || !hit.value) continue;
 
@@ -883,6 +969,85 @@ Regras:
 
     return { answersJson, prefillMetaJson };
   }
+
+  /**
+   * Fills compiler-tagged fields: `autoValue: 'today'` and items of
+   * standardized instruments the child already answered in Vela (latest
+   * assessment of that instrument). Every value is marked unverified so the
+   * caregiver confirms it in the flow.
+   */
+  private async prefillFromCompiler(
+    ownerUserId: string,
+    childId: string,
+    schema: SmartFormSchema,
+    answersJson: Record<string, SmartFormAnswerValue>,
+    prefillMetaJson: Record<string, SmartFormPrefillEntry>,
+  ): Promise<void> {
+    const fields = schema.sections.flatMap((sec) => sec.fields);
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
+    for (const field of fields) {
+      if (field.autoValue !== 'today') continue;
+      answersJson[field.id] = field.type === 'date' ? todayIso : now.toLocaleDateString('pt-BR');
+      prefillMetaJson[field.id] = { prefillKey: 'form.today', sourceLabel: 'Data de hoje', verified: false };
+    }
+
+    const byInstrument = new Map<KnownInstrumentId, typeof fields>();
+    for (const field of fields) {
+      if (!field.instrumentRef) continue;
+      const list = byInstrument.get(field.instrumentRef.instrumentId) ?? [];
+      list.push(field);
+      byInstrument.set(field.instrumentRef.instrumentId, list);
+    }
+
+    for (const [instrumentId, instrumentFields] of byInstrument) {
+      let rows: Array<{ item_id: string; response: string | null; assessment_date: Date | null }> = [];
+      try {
+        const res = await this.dbPool.query<{ item_id: string; response: string | null; assessment_date: Date | null }>(
+          `SELECT r.item_id, r.response, a.assessment_date
+             FROM sensory_responses r
+             JOIN sensory_assessments a ON a.id = r.assessment_id
+            WHERE a.id = (
+              SELECT id FROM sensory_assessments
+               WHERE user_id = $1 AND child_id = $2 AND instrument_id = $3
+               ORDER BY assessment_date DESC NULLS LAST, created_at DESC
+               LIMIT 1
+            )`,
+          [ownerUserId, childId, instrumentId],
+        );
+        rows = res.rows;
+      } catch (err) {
+        logger.warn('[SmartFormService] instrument prefill unavailable', {
+          instrumentId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        continue;
+      }
+      if (rows.length === 0) continue;
+
+      const byItem = new Map(rows.map((row) => [String(row.item_id), row.response]));
+      const dateLabel = rows[0].assessment_date
+        ? new Date(rows[0].assessment_date).toLocaleDateString('pt-BR')
+        : 'recente';
+      const label = instrumentId === 'mchat-r' ? 'M-CHAT-R' : 'ATEC';
+
+      for (const field of instrumentFields) {
+        const itemId = String(INSTRUMENT_ITEM_ID_BASE[instrumentId] + field.instrumentRef!.itemNumber);
+        const response = byItem.get(itemId);
+        if (!response) continue;
+        const value = mapInstrumentResponse(field, instrumentId, response);
+        if (value == null) continue;
+        answersJson[field.id] = value;
+        prefillMetaJson[field.id] = {
+          prefillKey: 'assessment.item',
+          sourceLabel: `Avaliação ${label} de ${dateLabel}`,
+          verified: false,
+        };
+      }
+    }
+  }
+
 }
 
 export type { NormalizedBox };
