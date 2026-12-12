@@ -162,6 +162,7 @@ data "aws_iam_policy_document" "github_deploy" {
     actions = [
       "lambda:UpdateFunctionCode",
       "lambda:GetFunction",
+      "lambda:GetFunctionConfiguration",
     ]
     resources = [
       "arn:aws:lambda:${var.aws_region}:${local.account_id}:function:${local.backend_name}",
