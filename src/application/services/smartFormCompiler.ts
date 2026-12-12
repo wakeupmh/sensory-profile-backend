@@ -126,13 +126,13 @@ Regras para "instrumentRef": somente se o formulário for claramente o M-CHAT-R 
 
 Para cada grupo de escala ("scaleGroups") recebido, escreva:
 - "intro": 1–2 frases simples explicando como responder esse bloco de perguntas.
-- para cada opção, "plainLabel" (até 4 palavras, ex.: "Quase todo dia") e "hint" (regra prática curta, ex.: "9 de cada 10 vezes"), mantendo o mesmo "value".
+- para cada opção, "plainLabel" (até 4 palavras, ex.: "Quase todo dia"), "hint" (regra prática curta, ex.: "9 de cada 10 vezes") e "level": inteiro de 1 a 5 indicando o quanto/quantas vezes (5 = mais frequente/intenso, 1 = menos), ou null para opções fora da escala ("não se aplica", "não sei"). Mantenha o mesmo "value".
 
 Responda SOMENTE com JSON válido (sem markdown):
 {
   "knownInstrument": null | "mchat-r" | "atec",
   "fields": [{ "id": "…", "plainQuestion": "…", "example": "Ex.: …" | null, "audience": "caregiver" | "professional" | "office", "autoValue": "today" | null, "instrumentRef": null | { "instrumentId": "…", "itemNumber": 1 } }],
-  "scaleGroups": [{ "id": "…", "intro": "…", "options": [{ "value": "…", "plainLabel": "…", "hint": "…" }] }]
+  "scaleGroups": [{ "id": "…", "intro": "…", "options": [{ "value": "…", "plainLabel": "…", "hint": "…", "level": 5 }] }]
 }`;
 
 function escapeXml(s: string): string {
@@ -178,16 +178,19 @@ const compiledFieldSchema = z.object({
     .optional(),
 });
 
+const compiledGroupOptionSchema = z.object({
+  value: z.string().min(1).max(200),
+  plainLabel: z.string().trim().min(1).max(60),
+  hint: z.string().trim().max(120).nullable().optional(),
+  level: z.number().int().min(1).max(5).nullable().optional(),
+});
+
+// Options are validated one by one: a single bad option never discards the
+// rest of the group's plain labels.
 const compiledGroupSchema = z.object({
   id: z.string().min(1).max(60),
   intro: z.string().trim().max(400).nullable().optional(),
-  options: z.array(
-    z.object({
-      value: z.string().min(1).max(200),
-      plainLabel: z.string().trim().min(1).max(60),
-      hint: z.string().trim().max(120).nullable().optional(),
-    }),
-  ),
+  options: z.array(z.unknown()).default([]),
 });
 
 const compileResponseSchema = z.object({
@@ -244,13 +247,17 @@ export function applyCompileChunk(schema: SmartFormSchema, raw: unknown, chunkSi
   const scaleGroups = (schema.scaleGroups ?? []).map((g) => {
     const u = groupUpdates.get(g.id);
     if (!u) return g;
-    const byValue = new Map(u.options.map((o) => [o.value, o]));
+    const parsedOptions = u.options.flatMap((o) => {
+      const r = compiledGroupOptionSchema.safeParse(o);
+      return r.success ? [r.data] : [];
+    });
+    const byValue = new Map(parsedOptions.map((o) => [o.value, o]));
     return {
       ...g,
       intro: u.intro ?? g.intro ?? null,
       options: g.options.map((o) => {
         const p = byValue.get(o.value);
-        return p ? { ...o, plainLabel: p.plainLabel, hint: p.hint ?? null } : o;
+        return p ? { ...o, plainLabel: p.plainLabel, hint: p.hint ?? null, level: p.level ?? null } : o;
       }),
     };
   });

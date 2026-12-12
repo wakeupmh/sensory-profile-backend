@@ -91,7 +91,10 @@ describe('startCompile + applyCompileChunk', () => {
           {
             id: 'sg_1',
             intro: 'Pense no último mês.',
-            options: [{ value: 'o0', plainLabel: 'Quase todo dia', hint: '9 de cada 10 vezes' }],
+            options: [
+              { value: 'o0', plainLabel: 'Quase todo dia', hint: '9 de cada 10 vezes', level: 5 },
+              { value: 'o1', plainLabel: 'Muitas vezes', level: 9 }, // out of range → this option ignored, siblings kept
+            ],
           },
         ],
       },
@@ -104,7 +107,7 @@ describe('startCompile + applyCompileChunk', () => {
     expect(fields.find((f) => f.id === 'examinador')?.audience).toBe('professional');
     expect(fields.find((f) => f.id === 'sexo')?.plainQuestion).toBeUndefined();
     expect(next.scaleGroups![0].intro).toBe('Pense no último mês.');
-    expect(next.scaleGroups![0].options[0]).toMatchObject({ plainLabel: 'Quase todo dia', hint: '9 de cada 10 vezes' });
+    expect(next.scaleGroups![0].options[0]).toMatchObject({ plainLabel: 'Quase todo dia', hint: '9 de cada 10 vezes', level: 5 });
     expect(next.scaleGroups![0].options[1].plainLabel).toBe('Frequentemente');
     expect(next.compile).toMatchObject({ cursor: 4, status: 'pending' });
 

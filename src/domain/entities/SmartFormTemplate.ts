@@ -94,6 +94,8 @@ export interface SmartFormScaleGroupOption {
   plainLabel: string;
   /** Optional rule of thumb, e.g. "9 em cada 10 vezes". */
   hint?: string | null;
+  /** Visual intensity 1..5 (how often / how much); null for "não se aplica"-style options. */
+  level?: number | null;
 }
 
 export interface SmartFormScaleGroup {
