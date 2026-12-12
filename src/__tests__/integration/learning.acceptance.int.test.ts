@@ -154,7 +154,7 @@ beforeAll(async () => {
      VALUES ($1, $2, $3, 'Terapeuta Teste', 'terapia_ocupacional', $4, NOW())`,
     [careTeamMemberRowId, childId, memberUserId, ownerUserId],
   );
-});
+}, 30000);
 
 afterAll(async () => {
   try {
@@ -171,7 +171,7 @@ afterAll(async () => {
     if (prevAwsDefaultRegion === undefined) delete process.env.AWS_DEFAULT_REGION;
     else process.env.AWS_DEFAULT_REGION = prevAwsDefaultRegion;
   }
-});
+}, 15000);
 
 describe('Learnings black-box HTTP & LGPD acceptance', () => {
   test('full HTTP lifecycle: 401 -> create -> list/filter/search/paginate -> get -> patch/archive -> apply -> extract(503) -> delete -> 404', async () => {
