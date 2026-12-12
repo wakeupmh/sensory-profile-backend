@@ -11,7 +11,7 @@ Este é o backend para a aplicação de Perfil Sensorial 2, desenvolvido para ar
 - Supabase Auth (JWT verificado via JWKS remoto, biblioteca `jose`) — não há tabela local de usuários nem rotas de registro/login
 - AWS SDK v3 (Bedrock para resumos por IA, S3 para documentos e áudio, Transcribe para o relato falado do dia e o ditado, SES para e-mails de lembrete)
 - Docker para containerização
-- Render para hospedagem
+- AWS Lambda Container + Function URL (via `infra/` e `.github/workflows/deploy.yml`) para hospedagem serverless
 
 ## Estrutura do Projeto
 
@@ -114,8 +114,8 @@ Depois disso, `npm run migrate` só aplica o que for novo.
 ### Jobs agendados
 
 Além do CI, o repositório agenda workflows que chamam endpoints `/api/system/*` do serviço em produção. Todos compartilham os mesmos dois secrets (Settings > Secrets and variables > Actions):
-- `BACKEND_URL`: URL base do serviço web em produção (ex.: `https://sensory-profile-backend.onrender.com`)
-- `CRON_SECRET`: o mesmo valor configurado como variável de ambiente `CRON_SECRET` no serviço do Render
+- `BACKEND_URL`: URL base do serviço web em produção (ex.: `https://<lambda-url-id>.lambda-url.us-east-1.on.aws`)
+- `CRON_SECRET`: o mesmo valor configurado no SSM Parameter Store / ambiente do backend (`CRON_SECRET`)
 
 Sem esses secrets os workflows falham de propósito, com uma mensagem explicando o que falta, em vez de silenciosamente não fazer nada.
 
@@ -130,49 +130,19 @@ O workflow do digest não considera sucesso apenas o HTTP 200: falhas de envio s
 
 **Limitação conhecida**: o agendador do GitHub Actions é best-effort e desabilita workflows agendados após 60 dias sem atividade no repositório. Nesse caso não há execução — e portanto nenhuma falha para notificar. Se o repositório ficar parado por muito tempo, confira a aba Actions.
 
-## Implantação no Render
+## Implantação na AWS (Lambda Container + Terraform)
 
-### Configuração do Banco de Dados
+A infraestrutura e o deploy contínuo estão descritos em [`infra/`](./infra/README.md) e automatizados por `.github/workflows/deploy.yml` (push na `main` constrói a imagem Docker `linux/amd64`, envia ao ECR e atualiza a função AWS Lambda):
 
-1. Crie um novo serviço PostgreSQL no Render
-   - Acesse o dashboard do Render
-   - Clique em "New" e selecione "PostgreSQL"
-   - Configure o nome, usuário e senha
-   - Clique em "Create Database"
-
-2. Anote a URL de conexão fornecida pelo Render
-
-### Configuração do Serviço Web
-
-1. Crie um novo serviço Web no Render
-   - Acesse o dashboard do Render
-   - Clique em "New" e selecione "Web Service"
-   - Conecte ao repositório GitHub
-   - Configure o nome do serviço
-
-2. Configure as variáveis de ambiente (veja `.env.example` para a lista completa)
-   - DATABASE_URL: URL de conexão do PostgreSQL criado anteriormente
-   - SUPABASE_URL: URL do projeto Supabase (autenticação via JWKS, sem tabela local de usuários)
-   - NODE_ENV: production
-   - FRONTEND_URL: URL do frontend
-   - AWS_REGION, AWS_S3_BUCKET: resumos por IA (Bedrock), armazenamento de documentos e áudio (S3) e transcrição do relato falado (Transcribe)
-   - EMAIL_FROM_ADDRESS, CRON_SECRET: entrega ativa de lembretes por e-mail (SES)
-   - VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT: entrega ativa de lembretes por Web Push
-   - As migrations rodam sozinhas a cada deploy: `npm start` (e o `CMD` do Dockerfile) executa `dist/migrate.js` antes do servidor. Um advisory lock do Postgres impede que duas instâncias subindo juntas apliquem a mesma migration, e as já aplicadas são puladas
-
-3. Configure o build command
-   ```
-   npm install && npm run build
-   ```
-
-4. Configure o start command
-   ```
-   npm start
-   ```
-
-5. Em "Health Check Path", use `/ready`: ele responde 503 quando o banco está fora, enquanto `/health` só diz que o processo está de pé
-
-6. Clique em "Create Web Service"
+- `DATABASE_URL`: Session Pooler IPv4 do Supabase Postgres (`:5432`, necessário para `pg_advisory_lock` nas migrations)
+- `SUPABASE_URL`: URL do projeto Supabase (autenticação via JWKS, sem tabela local de usuários)
+- `NODE_ENV`: `production`
+- `FRONTEND_URL`: URL do frontend (CloudFront)
+- `AWS_REGION`, `AWS_S3_BUCKET`: resumos e formulários por IA (Bedrock), armazenamento de documentos e áudio (S3) e transcrição (Transcribe)
+- `EMAIL_FROM_ADDRESS`, `CRON_SECRET`: entrega ativa de lembretes por e-mail (SES) e jobs agendados
+- `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`: entrega ativa de lembretes por Web Push
+- As migrations rodam sozinhas a cada boot: `npm start` (e o `CMD` do Dockerfile) executa `dist/migrate.js` antes do servidor. Um advisory lock do Postgres impede que duas instâncias subindo juntas apliquem a mesma migration, e as já aplicadas são puladas.
+- Health checks: `/ready` responde `503` quando o banco está fora, enquanto `/health` só confirma que o processo está de pé.
 
 ## API Endpoints
 
