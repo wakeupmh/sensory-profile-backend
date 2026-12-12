@@ -10,8 +10,12 @@ RUN npm run build
 # Runtime stage: production dependencies, compiled output and the SQL
 # migrations, run as the unprivileged node user.
 FROM node:22-alpine
+COPY --from=public.ecr.aws/awsguru/aws-lambda-adapter:0.9.1 /lambda-adapter /opt/extensions/lambda-adapter
 WORKDIR /app
 ENV NODE_ENV=production
+ENV PORT=3000
+ENV AWS_LWA_PORT=3000
+ENV AWS_LWA_READINESS_CHECK_PATH=/health
 
 # Trust standard Mozilla CAs and the AWS RDS global CA bundle so Postgres SSL
 # connections (RDS / managed PG) succeed with rejectUnauthorized: true.

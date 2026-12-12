@@ -106,10 +106,10 @@ resource "aws_route_table_association" "private" {
   route_table_id = aws_route_table.private[0].id
 }
 
-resource "aws_security_group" "apprunner_connector" {
+resource "aws_security_group" "backend_lambda" {
   count       = var.provision_rds ? 1 : 0
-  name        = "${var.name}-apprunner-connector-sg"
-  description = "Security group for App Runner VPC connector"
+  name        = "${var.name}-backend-lambda-sg"
+  description = "Security group for backend Lambda VPC access"
   vpc_id      = aws_vpc.rds[0].id
 
   egress {
@@ -123,14 +123,14 @@ resource "aws_security_group" "apprunner_connector" {
 resource "aws_security_group" "rds" {
   count       = var.provision_rds ? 1 : 0
   name        = "${var.name}-rds-sg"
-  description = "Allow PostgreSQL access only from App Runner VPC connector"
+  description = "Allow PostgreSQL access only from backend Lambda"
   vpc_id      = aws_vpc.rds[0].id
 
   ingress {
     from_port       = 5432
     to_port         = 5432
     protocol        = "tcp"
-    security_groups = [aws_security_group.apprunner_connector[0].id]
+    security_groups = [aws_security_group.backend_lambda[0].id]
   }
 
   egress {
@@ -139,13 +139,6 @@ resource "aws_security_group" "rds" {
     protocol    = "-1"
     cidr_blocks = ["0.0.0.0/0"]
   }
-}
-
-resource "aws_apprunner_vpc_connector" "rds" {
-  count              = var.provision_rds ? 1 : 0
-  vpc_connector_name = "${var.name}-vpc-connector"
-  subnets            = aws_subnet.private[*].id
-  security_groups    = [aws_security_group.apprunner_connector[0].id]
 }
 
 resource "aws_db_subnet_group" "rds" {
