@@ -45,7 +45,7 @@ resource "aws_apprunner_service" "backend" {
       access_role_arn = aws_iam_role.apprunner_ecr_access.arn
     }
 
-    auto_deployments_enabled = false
+    auto_deployments_enabled = true
 
     image_repository {
       image_identifier      = "${aws_ecr_repository.backend.repository_url}:${var.backend_image_tag}"

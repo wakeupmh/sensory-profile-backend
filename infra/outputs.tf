@@ -43,3 +43,8 @@ output "cron_secret" {
   value       = local.cron_secret
   sensitive   = true
 }
+
+output "github_deploy_role_arn" {
+  description = "IAM role ARN assumed by GitHub Actions via OIDC for automatic main-branch deployments."
+  value       = aws_iam_role.github_deploy.arn
+}
