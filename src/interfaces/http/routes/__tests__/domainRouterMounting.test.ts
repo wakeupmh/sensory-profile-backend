@@ -89,6 +89,7 @@ import medicalRoutes from '../medicalRoutes';
 import developmentRoutes from '../developmentRoutes';
 import educationRoutes from '../educationRoutes';
 import consolidatedReportRoutes from '../consolidatedReportRoutes';
+import learningRoutes from '../learningRoutes';
 import searchRoutes from '../searchRoutes';
 
 const CHILD_ID = '11111111-2222-4333-8444-555555555555';
@@ -125,6 +126,7 @@ const MOUNTS: Array<{ prefix: string; ident: string; router: Router; probes?: st
   { prefix: '/api/development', ident: 'developmentRoutes', router: developmentRoutes },
   { prefix: '/api/education', ident: 'educationRoutes', router: educationRoutes },
   { prefix: '/api/consolidated', ident: 'consolidatedReportRoutes', router: consolidatedReportRoutes },
+  { prefix: '/api/learnings', ident: 'learningRoutes', router: learningRoutes },
   { prefix: '/api/search', ident: 'searchRoutes', router: searchRoutes },
 ];
 
@@ -242,6 +244,10 @@ describe('as rotas ainda resolvem', () => {
     ['/api/account/export', ['GET', 'HEAD']],
     ['/api/clinics/mine', ['GET', 'HEAD']],
     [`/api/voice-notes/${CHILD_ID}`, ['GET', 'HEAD']],
+    ['/api/learnings', ['GET', 'HEAD', 'POST']],
+    ['/api/learnings/extract', ['DELETE', 'GET', 'HEAD', 'PATCH', 'POST']],
+    [`/api/learnings/${CHILD_ID}`, ['DELETE', 'GET', 'HEAD', 'PATCH']],
+    [`/api/learnings/${CHILD_ID}/apply`, ['POST']],
     ['/api/search', ['GET', 'HEAD']],
   ])('%s casa rota real', async (path, esperado) => {
     const { status, allow, fellThrough } = await optionsFor(path as string);
@@ -265,6 +271,7 @@ describe('a ordem em que o encadeamento corre', () => {
     [`/api/logs${PROBE}`],
     [`/api/search${PROBE}`],
     [`/api/consolidated${PROBE}`],
+    [`/api/learnings${PROBE}`],
     [`/api/assessments${PROBE}`],
     // Sub-routers: o encadeamento está montado no PAI, e tem de alcançar aqui.
     [`/api/medical/medications${PROBE}`],

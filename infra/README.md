@@ -1,0 +1,56 @@
+# `infra/` — AWS Terraform Infrastructure (App Runner + S3/CloudFront + Secrets)
+
+Terraform `>= 1.10` (`aws ~> 5.0`, `us-east-1`) for deploying `sensory-profile-backend` and `sensory-profile-front` on AWS wired to Supabase Postgres & Supabase Auth.
+
+## Architecture
+
+- **State (`infra/bootstrap/`)**: Private, versioned, SSE-S3 encrypted bucket `sensory-profile-tfstate-<account_id>` with Terraform `use_lockfile = true`.
+- **Storage (`storage.tf`)**: Private S3 bucket `sensory-profile-documents-<account_id>` with public access block, SSE-S3, CORS (`GET`, `PUT`, `HEAD`) restricted to CloudFront `FRONTEND_URL`, and lifecycle expiration (`exports/` 1 day, `voice-notes/` 7 days).
+- **Secrets (`secrets.tf`)**: AWS SSM Parameter Store Standard `SecureString` parameters (`$0/mo`) under `/${var.name}/*` for `DATABASE_URL`, `SUPABASE_URL`, `CRON_SECRET`, and optional `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `EMAIL_FROM_ADDRESS`, `DB_SSL_CA`, and `SENTRY_DSN` (zero hardcoded credentials).
+- **Backend Compute (`apprunner.tf`, `iam.tf`)**: ECR repository `sensory-profile-backend` + AWS App Runner service (default `0.25 vCPU` / `0.5 GB RAM`, scalable via `apprunner_cpu` / `apprunner_memory`) on port `3000` probing `/ready`, with ECR access role and least-privilege instance role (`s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket` on documents bucket, `bedrock:InvokeModel`/`InvokeModelWithResponseStream` on `anthropic.*` & inference profiles, `transcribe:StartTranscriptionJob`/`GetTranscriptionJob`/`DeleteTranscriptionJob`, `ses:SendEmail`/`sesv2:SendEmail`, `ssm:GetParameter`/`GetParameters`, `kms:Decrypt` via SSM).
+- **Frontend Hosting (`frontend.tf`)**: Private S3 bucket `sensory-profile-front-<account_id>` + CloudFront distribution with OAC, SPA error mappings (`403`/`404` -> `/index.html` HTTP 200), `Managed-CachingDisabled` on `/`, `/index.html`, `/sw.js`, `/manifest.webmanifest`, `Managed-CachingOptimized` on `/assets/*`, and Response Headers Policy matching `vercel.json` CSP & security headers.
+- **Optional RDS (`rds.tf`)**: Disabled by default (`provision_rds = false`). When enabled, provisions a 2-AZ VPC, `db.t4g.micro` PostgreSQL 16 RDS instance, and `aws_apprunner_vpc_connector`.
+
+## Database SSL & Supabase Pooler Notes
+
+- App Runner egress is IPv4-only: use the **Supabase Session Pooler** (`aws-0-<region>.pooler.supabase.com:5432`) in `DATABASE_URL` — **not** direct IPv6 `db.<ref>.supabase.co` and **not** Transaction Pooler `:6543` (which breaks `src/migrate.ts` `pg_advisory_lock`).
+- The backend container trusts Mozilla CAs + the AWS RDS global CA bundle (`NODE_EXTRA_CA_CERTS=/etc/ssl/certs/aws-rds-global-bundle.pem`). For Supabase projects presenting `Supabase Root 2021 CA`, pass the downloaded `prod-ca-2021.crt` PEM via `TF_VAR_db_ssl_ca` (`DB_SSL_CA`).
+
+## Deployment Sequence
+
+1. **Bootstrap S3 state bucket** (one-time):
+   ```bash
+   terraform -chdir=infra/bootstrap init
+   AWS_PROFILE=personal terraform -chdir=infra/bootstrap apply
+   terraform -chdir=infra/bootstrap output -raw backend_override_tf > infra/backend_override.tf
+   terraform -chdir=infra init -migrate-state
+   ```
+2. **Provision base infra & CloudFront URL first** (`enable_apprunner = false` before first ECR push):
+   ```bash
+   AWS_PROFILE=personal terraform -chdir=infra apply -var="enable_apprunner=false"
+   ```
+3. **Build & push `linux/amd64` backend image to ECR**:
+   ```bash
+   AWS_PROFILE=personal ./infra/deploy-backend.sh
+   ```
+4. **Enable App Runner with live secrets**:
+   ```bash
+   AWS_PROFILE=personal terraform -chdir=infra apply
+   ```
+5. **Build & deploy frontend to S3 + CloudFront**:
+   (`deploy-frontend.sh` auto-probes sibling `sensory-profile-front` worktrees/checkouts; set `FRONTEND_DIR` explicitly if located elsewhere):
+   ```bash
+   AWS_PROFILE=personal \
+   FRONTEND_DIR=/path/to/sensory-profile-front \
+   VITE_SUPABASE_URL="https://<ref>.supabase.co" \
+   VITE_SUPABASE_ANON_KEY="<anon-key>" \
+   ./infra/deploy-frontend.sh
+   ```
+6. **Verify live deployment**:
+   ```bash
+   FRONTEND_URL="$(terraform -chdir=infra output -raw cloudfront_url)" \
+   BACKEND_URL="$(terraform -chdir=infra output -raw apprunner_service_url)" \
+   VITE_SUPABASE_URL="https://<ref>.supabase.co" \
+   VITE_SUPABASE_ANON_KEY="<anon-key>" \
+   node scripts/verify-e2e.mjs
+   ```

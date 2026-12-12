@@ -12,6 +12,16 @@ RUN npm run build
 FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production
+
+# Trust standard Mozilla CAs and the AWS RDS global CA bundle so Postgres SSL
+# connections (RDS / managed PG) succeed with rejectUnauthorized: true.
+# Supabase projects using Supabase Root 2021 CA can additionally pass DB_SSL_CA.
+RUN apk add --no-cache ca-certificates \
+  && wget -qO /etc/ssl/certs/aws-rds-global-bundle.pem https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem \
+  && grep -q "BEGIN CERTIFICATE" /etc/ssl/certs/aws-rds-global-bundle.pem \
+  && chmod 0644 /etc/ssl/certs/aws-rds-global-bundle.pem
+ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/aws-rds-global-bundle.pem
+
 COPY package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist

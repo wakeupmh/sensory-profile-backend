@@ -92,6 +92,7 @@ const ERASED_BY_CASCADE = new Map([
   ['education_plans.user_id', 'children'],
   ['goals.user_id', 'children'],
   ['goal_progress_entries.user_id', 'goals -> children'],
+  ['learnings.user_id', 'children'],
   ['medical_appointments.user_id', 'children'],
   ['medications.user_id', 'children'],
   ['reminders.user_id', 'children'],

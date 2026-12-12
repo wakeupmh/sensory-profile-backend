@@ -98,6 +98,7 @@ export const AUTHOR_ATTRIBUTED_TABLES = [
   'education_plans',
   'goals',
   'goal_progress_entries',
+  'learnings',
   'medical_appointments',
   'medications',
   'reminders',
