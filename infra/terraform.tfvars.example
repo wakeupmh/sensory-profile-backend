@@ -6,7 +6,7 @@ aws_region = "us-east-1"
 # aws_profile = "personal"
 
 # Set to false on initial apply before pushing the first linux/amd64 image to ECR:
-enable_apprunner  = true
+enable_backend    = true
 backend_image_tag = "latest"
 
 # External Supabase configuration (recommended: IPv4 Session Pooler on port 5432, NOT :6543):

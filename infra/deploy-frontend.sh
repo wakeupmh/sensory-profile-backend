@@ -30,11 +30,11 @@ fi
 : "${VITE_SUPABASE_ANON_KEY:?Missing VITE_SUPABASE_ANON_KEY}"
 
 if [[ -z "${VITE_API_URL:-}" ]]; then
-  VITE_API_URL="$(terraform -chdir="${SCRIPT_DIR}" output -raw apprunner_service_url)"
+  VITE_API_URL="$(terraform -chdir="${SCRIPT_DIR}" output -raw backend_url)"
 fi
 
 if [[ -z "${VITE_API_URL}" || "${VITE_API_URL}" == "null" ]]; then
-  echo "Error: VITE_API_URL is empty. Ensure App Runner is deployed or export VITE_API_URL." >&2
+  echo "Error: VITE_API_URL is empty. Ensure the backend Lambda is deployed or export VITE_API_URL." >&2
   exit 1
 fi
 

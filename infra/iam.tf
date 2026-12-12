@@ -1,39 +1,30 @@
-data "aws_iam_policy_document" "apprunner_ecr_assume" {
+data "aws_iam_policy_document" "backend_lambda_assume" {
   statement {
     actions = ["sts:AssumeRole"]
     principals {
       type        = "Service"
-      identifiers = ["build.apprunner.amazonaws.com"]
+      identifiers = ["lambda.amazonaws.com"]
     }
   }
 }
 
-resource "aws_iam_role" "apprunner_ecr_access" {
-  name               = "${var.name}-apprunner-ecr-access"
-  assume_role_policy = data.aws_iam_policy_document.apprunner_ecr_assume.json
+resource "aws_iam_role" "backend_lambda" {
+  name               = "${var.name}-backend-lambda"
+  assume_role_policy = data.aws_iam_policy_document.backend_lambda_assume.json
 }
 
-resource "aws_iam_role_policy_attachment" "apprunner_ecr_access" {
-  role       = aws_iam_role.apprunner_ecr_access.name
-  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSAppRunnerServicePolicyForECRAccess"
+resource "aws_iam_role_policy_attachment" "backend_lambda_basic" {
+  role       = aws_iam_role.backend_lambda.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
 }
 
-data "aws_iam_policy_document" "apprunner_instance_assume" {
-  statement {
-    actions = ["sts:AssumeRole"]
-    principals {
-      type        = "Service"
-      identifiers = ["tasks.apprunner.amazonaws.com"]
-    }
-  }
+resource "aws_iam_role_policy_attachment" "backend_lambda_vpc" {
+  count      = var.provision_rds ? 1 : 0
+  role       = aws_iam_role.backend_lambda.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
 }
 
-resource "aws_iam_role" "apprunner_instance" {
-  name               = "${var.name}-apprunner-instance"
-  assume_role_policy = data.aws_iam_policy_document.apprunner_instance_assume.json
-}
-
-data "aws_iam_policy_document" "apprunner_instance" {
+data "aws_iam_policy_document" "backend_lambda" {
   statement {
     sid = "DocumentsBucket"
     actions = [
@@ -108,10 +99,10 @@ data "aws_iam_policy_document" "apprunner_instance" {
   }
 }
 
-resource "aws_iam_role_policy" "apprunner_instance" {
-  name   = "${var.name}-apprunner-instance-policy"
-  role   = aws_iam_role.apprunner_instance.id
-  policy = data.aws_iam_policy_document.apprunner_instance.json
+resource "aws_iam_role_policy" "backend_lambda" {
+  name   = "${var.name}-backend-lambda-policy"
+  role   = aws_iam_role.backend_lambda.id
+  policy = data.aws_iam_policy_document.backend_lambda.json
 }
 
 data "aws_iam_policy_document" "github_deploy_assume" {
@@ -164,6 +155,17 @@ data "aws_iam_policy_document" "github_deploy" {
       "ecr:CompleteLayerUpload",
     ]
     resources = [aws_ecr_repository.backend.arn]
+  }
+
+  statement {
+    sid = "LambdaDeployBackend"
+    actions = [
+      "lambda:UpdateFunctionCode",
+      "lambda:GetFunction",
+    ]
+    resources = [
+      "arn:aws:lambda:${var.aws_region}:${local.account_id}:function:${local.backend_name}",
+    ]
   }
 
   statement {

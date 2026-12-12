@@ -25,7 +25,7 @@ aws ecr get-login-password --region "${AWS_REGION}" \
   | "${BUILDER}" login --username AWS --password-stdin "${REGISTRY_HOST}"
 
 if [[ "${BUILDER}" == "docker" ]]; then
-  docker buildx build --platform linux/amd64 --load -t "${ECR_URL}:${IMAGE_TAG}" "${ROOT_DIR}"
+  docker buildx build --platform linux/amd64 --provenance=false --load -t "${ECR_URL}:${IMAGE_TAG}" "${ROOT_DIR}"
 else
   podman build --format docker --platform linux/amd64 -t "${ECR_URL}:${IMAGE_TAG}" "${ROOT_DIR}"
 fi
@@ -33,8 +33,15 @@ fi
 "${BUILDER}" push "${ECR_URL}:${IMAGE_TAG}"
 echo "Pushed ${ECR_URL}:${IMAGE_TAG}"
 
-APPRUNNER_ARN="$(terraform -chdir="${SCRIPT_DIR}" output -raw apprunner_service_arn 2>/dev/null || true)"
-if [[ -n "${APPRUNNER_ARN}" && "${APPRUNNER_ARN}" != "null" ]]; then
-  echo "Starting App Runner deployment for ${APPRUNNER_ARN} ..."
-  aws apprunner start-deployment --service-arn "${APPRUNNER_ARN}" --region "${AWS_REGION}"
+LAMBDA_FN="$(terraform -chdir="${SCRIPT_DIR}" output -raw backend_lambda_function_name 2>/dev/null || true)"
+if [[ -n "${LAMBDA_FN}" && "${LAMBDA_FN}" != "null" ]]; then
+  echo "Updating Lambda function ${LAMBDA_FN} ..."
+  aws lambda update-function-code \
+    --function-name "${LAMBDA_FN}" \
+    --image-uri "${ECR_URL}:${IMAGE_TAG}" \
+    --region "${AWS_REGION}" >/dev/null
+  aws lambda wait function-updated \
+    --function-name "${LAMBDA_FN}" \
+    --region "${AWS_REGION}"
+  echo "Lambda function ${LAMBDA_FN} updated."
 fi

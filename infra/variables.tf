@@ -16,8 +16,8 @@ variable "aws_profile" {
   default     = null
 }
 
-variable "enable_apprunner" {
-  description = "Create the App Runner service. Set to false during initial infra bootstrap before pushing the first backend image to ECR."
+variable "enable_backend" {
+  description = "Create the backend Lambda container function and HTTPS Function URL. Set to false during initial infra bootstrap before pushing the first backend image to ECR."
   type        = bool
   default     = true
 }
@@ -28,28 +28,16 @@ variable "backend_image_tag" {
   default     = "latest"
 }
 
-variable "apprunner_cpu" {
-  description = "App Runner vCPU units ('256' = 0.25 vCPU, '512' = 0.5 vCPU, '1024' = 1 vCPU)."
-  type        = string
-  default     = "256"
-}
-
-variable "apprunner_memory" {
-  description = "App Runner memory in MB ('512' = 0.5 GB, '1024' = 1 GB, '2048' = 2 GB)."
-  type        = string
-  default     = "512"
-}
-
-variable "apprunner_min_size" {
-  description = "Minimum active App Runner instances."
+variable "lambda_memory_mb" {
+  description = "Backend Lambda memory in MB (512 MB default; CPU scales proportionally)."
   type        = number
-  default     = 1
+  default     = 512
 }
 
-variable "apprunner_max_size" {
-  description = "Maximum App Runner instances."
+variable "lambda_timeout_seconds" {
+  description = "Backend Lambda request timeout in seconds (60s allows Bedrock AI calls)."
   type        = number
-  default     = 2
+  default     = 60
 }
 
 variable "frontend_url_override" {

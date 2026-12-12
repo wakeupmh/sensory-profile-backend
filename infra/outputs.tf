@@ -1,11 +1,11 @@
-output "apprunner_service_url" {
-  description = "HTTPS endpoint URL of the App Runner backend service."
-  value       = length(aws_apprunner_service.backend) > 0 ? "https://${aws_apprunner_service.backend[0].service_url}" : null
+output "backend_url" {
+  description = "HTTPS Function URL of the backend Lambda service (without trailing slash)."
+  value       = length(aws_lambda_function_url.backend) > 0 ? trimsuffix(aws_lambda_function_url.backend[0].function_url, "/") : null
 }
 
-output "apprunner_service_arn" {
-  description = "ARN of the App Runner backend service."
-  value       = one(aws_apprunner_service.backend[*].arn)
+output "backend_lambda_function_name" {
+  description = "Name of the backend Lambda function."
+  value       = one(aws_lambda_function.backend[*].function_name)
 }
 
 output "cloudfront_url" {
