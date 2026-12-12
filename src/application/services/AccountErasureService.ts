@@ -60,6 +60,7 @@ const ACCOUNT_SCOPED_DELETES = [
   `DELETE FROM voice_notes WHERE user_id = $1`,
   // O registro do consentimento (LGPD Art. 11/14) sai com a conta.
   `DELETE FROM consents WHERE user_id = $1`,
+  `DELETE FROM smart_form_templates WHERE user_id = $1`,
   // Por último: as tabelas acima podem ser lidas por triggers/FKs antes disto.
   `DELETE FROM user_profiles WHERE user_id = $1`,
 ] as const;
@@ -103,6 +104,7 @@ export const AUTHOR_ATTRIBUTED_TABLES = [
   'medications',
   'reminders',
   'school_communications',
+  'smart_form_submissions',
   'therapy_sessions',
 ] as const;
 
@@ -151,15 +153,32 @@ export class AccountErasureService {
    * descarte que falhou). Como as outras, precisa rodar antes do DELETE.
    */
   async collectAccountStorageKeys(userId: string): Promise<string[]> {
-    const { rows } = await this.pool.query(
-      `SELECT audio_storage_key, transcript_key FROM voice_notes WHERE user_id = $1`,
-      [userId],
-    );
-    return rows.flatMap((r) =>
+    const [voiceResult, templatesResult] = await Promise.all([
+      this.pool.query(
+        `SELECT audio_storage_key, transcript_key FROM voice_notes WHERE user_id = $1`,
+        [userId],
+      ),
+      this.pool.query(
+        `SELECT source_s3_key, page_s3_keys FROM smart_form_templates WHERE user_id = $1`,
+        [userId],
+      ),
+    ]);
+
+    const voiceKeys = voiceResult.rows.flatMap((r) =>
       [r.audio_storage_key as string | null, r.transcript_key as string | null].filter(
         (k): k is string => k !== null,
       ),
     );
+    const templateKeys = templatesResult.rows.flatMap((r) => {
+      const pages = Array.isArray(r.page_s3_keys)
+        ? r.page_s3_keys.filter((k: unknown): k is string => typeof k === 'string')
+        : [];
+      return [r.source_s3_key as string | null, ...pages].filter(
+        (k): k is string => k !== null,
+      );
+    });
+
+    return [...voiceKeys, ...templateKeys];
   }
 
   async eraseAccount(userId: string): Promise<AccountErasureResult> {

@@ -47,6 +47,7 @@ interface MockPoolConfig {
   attachmentsByChild?: Record<string, Record<string, unknown>[]>;
   dailyReportsByChild?: Record<string, Record<string, unknown>[]>;
   voiceNotes?: Record<string, unknown>[];
+  smartFormTemplates?: Record<string, unknown>[];
   childrenDeleteRowCount?: number;
   /** Faz qualquer DELETE falhar, para exercitar o ROLLBACK. */
   failOnDelete?: boolean;
@@ -73,6 +74,7 @@ function makePool(config: MockPoolConfig = {}) {
       return Promise.resolve(makeQueryResult(config.attachmentsByChild?.[childId] ?? []));
     }
     if (sql.includes('FROM voice_notes')) return Promise.resolve(makeQueryResult(config.voiceNotes ?? []));
+    if (sql.includes('FROM smart_form_templates')) return Promise.resolve(makeQueryResult(config.smartFormTemplates ?? []));
     if (sql.includes('FROM daily_reports')) {
       const childId = params[1] as string;
       return Promise.resolve(makeQueryResult(config.dailyReportsByChild?.[childId] ?? []));

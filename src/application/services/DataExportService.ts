@@ -88,6 +88,7 @@ export const CHILD_LINKED_QUERIES = {
   goalProgressEntries: `SELECT gpe.* FROM goal_progress_entries gpe JOIN goals g ON g.id = gpe.goal_id
      WHERE g.user_id = $1 AND g.child_id = $2 ORDER BY gpe.created_at`,
   learnings: `SELECT * FROM learnings WHERE user_id = $1 AND child_id = $2 ORDER BY learned_at`,
+  smartFormSubmissions: `SELECT * FROM smart_form_submissions WHERE user_id = $1 AND child_id = $2 ORDER BY created_at`,
   documents: `SELECT * FROM documents WHERE user_id = $1 AND child_id = $2 ORDER BY created_at`,
   aiSummaries: `SELECT * FROM ai_summaries WHERE user_id = $1 AND child_id = $2 ORDER BY created_at`,
   professionalNotes: `SELECT * FROM professional_notes WHERE author_user_id = $1 AND child_id = $2 ORDER BY created_at`,
@@ -129,6 +130,9 @@ export const ACCOUNT_LEVEL_QUERIES = {
   // mesmo motivo do relato do dia: referência interna, não conteúdo do titular.
   voiceNotes: `SELECT id, status, transcript, error, created_at, updated_at
      FROM voice_notes WHERE user_id = $1 ORDER BY created_at`,
+  // Modelos de formulários inteligentes do titular (chaves de S3 omitidas).
+  smartFormTemplates: `SELECT id, title, source_filename, source_mime, page_count, parsed_pages_count, schema_json, has_acroform, status, error_message, created_at, updated_at
+     FROM smart_form_templates WHERE user_id = $1 ORDER BY created_at`,
 } as const;
 
 export class DataExportService {

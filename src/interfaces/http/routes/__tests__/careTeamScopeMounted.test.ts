@@ -64,6 +64,12 @@ const SEM_ENCADEAMENTO = new Map<string, string>([
       'acesso a dado. Montar a concessão aqui sugeriria que é — `clinicScopeIsolation.int.test.ts` ' +
       'cobra os dois lados dessa fronteira',
   ],
+  [
+    'smartFormTemplateRoutes.ts',
+    'modelos de formulário são do titular da conta (sem child_id), reutilizáveis entre ' +
+      'crianças. O controller exige requireOwnUserId para que delegação ou care team não ' +
+      'altere modelos da conta; apenas smart_form_submissions passa por domainRouter()',
+  ],
 ]);
 
 /** Os nomes que, juntos, SÃO o encadeamento. */

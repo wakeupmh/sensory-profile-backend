@@ -90,6 +90,8 @@ import developmentRoutes from '../developmentRoutes';
 import educationRoutes from '../educationRoutes';
 import consolidatedReportRoutes from '../consolidatedReportRoutes';
 import learningRoutes from '../learningRoutes';
+import smartFormTemplateRoutes from '../smartFormTemplateRoutes';
+import smartFormRoutes from '../smartFormRoutes';
 import searchRoutes from '../searchRoutes';
 
 const CHILD_ID = '11111111-2222-4333-8444-555555555555';
@@ -127,6 +129,8 @@ const MOUNTS: Array<{ prefix: string; ident: string; router: Router; probes?: st
   { prefix: '/api/education', ident: 'educationRoutes', router: educationRoutes },
   { prefix: '/api/consolidated', ident: 'consolidatedReportRoutes', router: consolidatedReportRoutes },
   { prefix: '/api/learnings', ident: 'learningRoutes', router: learningRoutes },
+  { prefix: '/api/smart-forms/templates', ident: 'smartFormTemplateRoutes', router: smartFormTemplateRoutes },
+  { prefix: '/api/smart-forms', ident: 'smartFormRoutes', router: smartFormRoutes },
   { prefix: '/api/search', ident: 'searchRoutes', router: searchRoutes },
 ];
 
@@ -248,6 +252,11 @@ describe('as rotas ainda resolvem', () => {
     ['/api/learnings/extract', ['DELETE', 'GET', 'HEAD', 'PATCH', 'POST']],
     [`/api/learnings/${CHILD_ID}`, ['DELETE', 'GET', 'HEAD', 'PATCH']],
     [`/api/learnings/${CHILD_ID}/apply`, ['POST']],
+    ['/api/smart-forms/templates', ['GET', 'HEAD', 'POST']],
+    [`/api/smart-forms/templates/${CHILD_ID}/parse`, ['POST']],
+    ['/api/smart-forms/submissions', ['GET', 'HEAD', 'POST']],
+    [`/api/smart-forms/submissions/${CHILD_ID}`, ['DELETE', 'GET', 'HEAD', 'PATCH']],
+    [`/api/smart-forms/submissions/${CHILD_ID}/complete`, ['POST']],
     ['/api/search', ['GET', 'HEAD']],
   ])('%s casa rota real', async (path, esperado) => {
     const { status, allow, fellThrough } = await optionsFor(path as string);
@@ -272,6 +281,7 @@ describe('a ordem em que o encadeamento corre', () => {
     [`/api/search${PROBE}`],
     [`/api/consolidated${PROBE}`],
     [`/api/learnings${PROBE}`],
+    [`/api/smart-forms${PROBE}`],
     [`/api/assessments${PROBE}`],
     // Sub-routers: o encadeamento está montado no PAI, e tem de alcançar aqui.
     [`/api/medical/medications${PROBE}`],
@@ -288,6 +298,7 @@ describe('a ordem em que o encadeamento corre', () => {
     [`/api/account${PROBE}`],
     [`/api/voice-notes${PROBE}`],
     [`/api/clinics${PROBE}`],
+    [`/api/smart-forms/templates${PROBE}`],
   ])('%s corre só a autenticação — a recusa é deliberada', async (path) => {
     const { chain } = await chainFor(path);
 

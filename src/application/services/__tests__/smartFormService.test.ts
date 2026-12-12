@@ -1,0 +1,445 @@
+import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime';
+import { Pool } from 'pg';
+import {
+  SmartFormSchema,
+  SmartFormTemplate,
+  SmartFormTemplateProps,
+} from '../../../domain/entities/SmartFormTemplate';
+import {
+  SmartFormSubmission,
+  SmartFormSubmissionProps,
+} from '../../../domain/entities/SmartFormSubmission';
+import { SmartFormRepository } from '../../../domain/repositories/SmartFormRepository';
+import { S3StorageService } from '../../../infrastructure/storage/S3StorageService';
+import { ConsolidatedReportService } from '../ConsolidatedReportService';
+import {
+  MAX_PAGES_PER_PARSE_BATCH,
+  SmartFormService,
+  sanitizeExtractedBatch,
+} from '../SmartFormService';
+import { runWithScope } from '../../../infrastructure/database/requestScope';
+import { NotFoundError, ValidationError } from '../../../infrastructure/utils/errors/CustomErrors';
+
+const USER_ID = '11111111-1111-4111-8111-111111111111';
+const CHILD_ID = '22222222-2222-4222-8222-222222222222';
+const TEMPLATE_ID = '33333333-3333-4333-8333-333333333333';
+const SUBMISSION_ID = '44444444-4444-4444-8444-444444444444';
+
+function makeTemplate(overrides: Partial<SmartFormTemplateProps> = {}): SmartFormTemplate {
+  return new SmartFormTemplate({
+    id: TEMPLATE_ID,
+    userId: USER_ID,
+    title: 'Anamnese Escolar',
+    sourceFilename: 'anamnese.pdf',
+    sourceMime: 'application/pdf',
+    sourceS3Key: `smart-forms/${USER_ID}/${TEMPLATE_ID}/source.pdf`,
+    pageCount: 5,
+    pageS3Keys: [
+      `smart-forms/${USER_ID}/${TEMPLATE_ID}/page-1.jpg`,
+      `smart-forms/${USER_ID}/${TEMPLATE_ID}/page-2.jpg`,
+      `smart-forms/${USER_ID}/${TEMPLATE_ID}/page-3.jpg`,
+      `smart-forms/${USER_ID}/${TEMPLATE_ID}/page-4.jpg`,
+      `smart-forms/${USER_ID}/${TEMPLATE_ID}/page-5.jpg`,
+    ],
+    parsedPagesCount: 0,
+    parsingStartedAt: null,
+    schemaJson: null,
+    hasAcroform: false,
+    status: 'parsing',
+    errorMessage: null,
+    createdAt: new Date('2026-12-01T10:00:00Z'),
+    updatedAt: new Date('2026-12-01T10:00:00Z'),
+    ...overrides,
+  });
+}
+
+function makeSubmission(overrides: Partial<SmartFormSubmissionProps> = {}): SmartFormSubmission {
+  return new SmartFormSubmission({
+    id: SUBMISSION_ID,
+    templateId: TEMPLATE_ID,
+    childId: CHILD_ID,
+    userId: USER_ID,
+    authorUserId: null,
+    title: 'Anamnese Escolar — Lucas',
+    answersJson: {},
+    prefillMetaJson: {},
+    layoutOverridesJson: {},
+    currentStep: 0,
+    status: 'draft',
+    completedAt: null,
+    createdAt: new Date('2026-12-01T10:00:00Z'),
+    updatedAt: new Date('2026-12-01T10:00:00Z'),
+    ...overrides,
+  });
+}
+
+function makeHarness() {
+  const repo: jest.Mocked<SmartFormRepository> = {
+    saveTemplate: jest.fn(),
+    findTemplateById: jest.fn(),
+    findTemplateByIdAnyOwner: jest.fn(),
+    findTemplatesByUser: jest.fn(),
+    updateTemplate: jest.fn(),
+    claimParsingBatch: jest.fn(),
+    finishParsingBatch: jest.fn(),
+    failTemplateParsing: jest.fn(),
+    deleteTemplate: jest.fn(),
+    save: jest.fn(),
+    findById: jest.fn(),
+    findAllByUser: jest.fn(),
+    update: jest.fn(),
+    delete: jest.fn(),
+  };
+
+  const storage = {
+    getUploadUrl: jest.fn().mockImplementation((key: string) => Promise.resolve(`https://s3.test/put/${key}`)),
+    getDownloadUrl: jest.fn().mockImplementation((key: string) => Promise.resolve(`https://s3.test/get/${key}`)),
+    getObjectBuffer: jest.fn().mockResolvedValue(Buffer.from('fake-jpeg-bytes')),
+    deleteObject: jest.fn().mockResolvedValue(undefined),
+  } as unknown as jest.Mocked<S3StorageService>;
+
+  const consolidatedService = {
+    getSummary: jest.fn(),
+  } as unknown as jest.Mocked<ConsolidatedReportService>;
+
+  const dbPool = {
+    query: jest.fn().mockResolvedValue({ rows: [] }),
+  } as unknown as jest.Mocked<Pool>;
+
+  const bedrockSend = jest.fn();
+  const bedrockClient = { send: bedrockSend } as unknown as BedrockRuntimeClient;
+
+  const service = new SmartFormService(
+    repo,
+    storage,
+    consolidatedService,
+    dbPool,
+    bedrockClient,
+  );
+
+  return { service, repo, storage, consolidatedService, dbPool, bedrockSend };
+}
+
+describe('sanitizeExtractedBatch', () => {
+  it('keeps valid fields and drops invalid sibling fields defensively', () => {
+    const result = sanitizeExtractedBatch({
+      formTitle: 'PEI',
+      language: 'pt-BR',
+      sections: [
+        {
+          id: 'sec_1',
+          title: 'Identificação',
+          fields: [
+            {
+              id: 'f1',
+              label: 'Nome completo',
+              type: 'text',
+              velaPrefillKey: 'child.name',
+              target: { page: 1, box: { x: 0.1, y: 0.2, w: 0.5, h: 0.04 } },
+            },
+            {
+              id: 'f_bad',
+              label: 'Invalid box',
+              type: 'invalid_type',
+            },
+            {
+              id: 'f2',
+              label: 'Observações',
+              type: 'textarea',
+              velaPrefillKey: 'unknown.key',
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(result).not.toBeNull();
+    expect(result!.sections).toHaveLength(1);
+    expect(result!.sections[0].fields).toHaveLength(2);
+    expect(result!.sections[0].fields[0].velaPrefillKey).toBe('child.name');
+    expect(result!.sections[0].fields[1].velaPrefillKey).toBeNull();
+  });
+
+  it('returns null when root shape is not valid', () => {
+    expect(sanitizeExtractedBatch({ nope: true })).toBeNull();
+  });
+});
+
+describe('SmartFormService', () => {
+  describe('requestTemplateUpload', () => {
+    it('generates presigned source + page URLs for PDF and hides raw S3 keys in toJSON()', async () => {
+      const { service, repo, storage } = makeHarness();
+      repo.saveTemplate.mockImplementation(async (input) => makeTemplate({
+        id: input.id,
+        title: input.title,
+        pageCount: input.pageCount,
+        pageS3Keys: input.pageS3Keys,
+        sourceS3Key: input.sourceS3Key,
+        hasAcroform: Boolean(input.hasAcroform),
+        status: 'uploading',
+      }));
+
+      const res = await service.requestTemplateUpload(
+        {
+          title: 'Formulário../../estranho.pdf',
+          sourceFilename: '../../secret name.pdf',
+          sourceMime: 'application/pdf',
+          pageCount: 3,
+          acroformFields: [{ name: 'nome_aluno', type: 'text' }],
+        },
+        USER_ID,
+      );
+
+      expect(res.sourceUploadUrl).toContain('source.pdf');
+      expect(res.sourceUploadUrl).not.toContain('secret name');
+      expect(res.pageUploadUrls).toHaveLength(3);
+      expect(storage.getUploadUrl).toHaveBeenCalledTimes(4);
+      expect(res.template.getHasAcroform()).toBe(true);
+
+      const serialized = res.template.toJSON() as Record<string, unknown>;
+      expect(serialized).not.toHaveProperty('sourceS3Key');
+      expect(serialized).not.toHaveProperty('pageS3Keys');
+    });
+
+    it('creates single-page template with empty pageUploadUrls for images', async () => {
+      const { service, repo } = makeHarness();
+      repo.saveTemplate.mockImplementation(async (input) => makeTemplate({
+        id: input.id,
+        sourceMime: input.sourceMime,
+        pageCount: input.pageCount,
+        pageS3Keys: input.pageS3Keys,
+        sourceS3Key: input.sourceS3Key,
+      }));
+
+      const res = await service.requestTemplateUpload(
+        {
+          title: 'Foto da ficha',
+          sourceFilename: 'ficha.png',
+          sourceMime: 'image/png',
+          pageCount: 4,
+        },
+        USER_ID,
+      );
+
+      expect(res.template.getPageCount()).toBe(1);
+      expect(res.pageUploadUrls).toEqual([]);
+    });
+  });
+
+  describe('getTemplateWithAdvance (stepped claim-and-poll)', () => {
+    it('claims up to 3 pages per poll batch and merges into schema_json until ready', async () => {
+      const { service, repo, bedrockSend } = makeHarness();
+      const batch1Template = makeTemplate({ pageCount: 5, parsedPagesCount: 0, status: 'parsing' });
+
+      repo.findTemplateById.mockResolvedValue(batch1Template);
+      repo.claimParsingBatch.mockResolvedValue(batch1Template);
+      bedrockSend.mockResolvedValue({
+        body: new TextEncoder().encode(
+          JSON.stringify({
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  formTitle: 'Anamnese Clínica',
+                  language: 'pt-BR',
+                  sections: [
+                    {
+                      id: 'sec_1',
+                      title: 'Dados Pessoais',
+                      pageStart: 1,
+                      fields: [
+                        { id: 'f1', label: 'Nome', type: 'text', velaPrefillKey: 'child.name' },
+                      ],
+                    },
+                  ],
+                }),
+              },
+            ],
+          }),
+        ),
+      });
+      repo.finishParsingBatch.mockImplementation(async (_id, input) =>
+        makeTemplate({
+          parsedPagesCount: input.parsedPagesCount,
+          schemaJson: input.schemaJson,
+          status: input.status,
+        }),
+      );
+
+      const afterBatch1 = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+
+      expect(afterBatch1.getParsedPagesCount()).toBe(MAX_PAGES_PER_PARSE_BATCH);
+      expect(afterBatch1.getStatus()).toBe('parsing');
+      expect(afterBatch1.getSchemaJson()?.sections).toHaveLength(1);
+      expect(repo.finishParsingBatch).toHaveBeenCalledWith(
+        TEMPLATE_ID,
+        expect.objectContaining({
+          parsedPagesCount: 3,
+          status: 'parsing',
+        }),
+      );
+    });
+
+    it('skips Bedrock invocation when another poll already holds the batch claim', async () => {
+      const { service, repo, bedrockSend } = makeHarness();
+      const parsingTemplate = makeTemplate({ status: 'parsing', parsedPagesCount: 0 });
+      repo.findTemplateById.mockResolvedValue(parsingTemplate);
+      repo.claimParsingBatch.mockResolvedValue(null);
+
+      const res = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+
+      expect(res).toBe(parsingTemplate);
+      expect(bedrockSend).not.toHaveBeenCalled();
+    });
+
+    it('marks template failed with user-safe message on Bedrock error', async () => {
+      const { service, repo, bedrockSend } = makeHarness();
+      const parsingTemplate = makeTemplate({ status: 'parsing', parsedPagesCount: 0 });
+      repo.findTemplateById.mockResolvedValue(parsingTemplate);
+      repo.claimParsingBatch.mockResolvedValue(parsingTemplate);
+      bedrockSend.mockRejectedValue(new Error('AWS internal throttling detail'));
+      repo.failTemplateParsing.mockResolvedValue(
+        makeTemplate({ status: 'failed', errorMessage: 'Erro seguro' }),
+      );
+
+      const res = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+
+      expect(res.getStatus()).toBe('failed');
+      expect(repo.failTemplateParsing).toHaveBeenCalledWith(
+        TEMPLATE_ID,
+        expect.not.stringContaining('AWS internal'),
+      );
+    });
+  });
+
+  describe('create submission + Smart Pre-fill', () => {
+    it('pre-fills matching child profile, medical, education, therapy, and learnings fields', async () => {
+      const { service, repo, consolidatedService, dbPool } = makeHarness();
+      const readySchema: SmartFormSchema = {
+        formTitle: 'PEI Escolar',
+        sections: [
+          {
+            id: 'sec_1',
+            title: 'Criança e Saúde',
+            fields: [
+              { id: 'f_name', label: 'Nome', type: 'text', velaPrefillKey: 'child.name' },
+              { id: 'f_meds', label: 'Medicações', type: 'textarea', velaPrefillKey: 'medical.medications' },
+              { id: 'f_school', label: 'Escola', type: 'text', velaPrefillKey: 'education.schoolName' },
+              { id: 'f_learn', label: 'Estratégias', type: 'textarea', velaPrefillKey: 'learnings.summary' },
+              { id: 'f_other', label: 'Observação livre', type: 'text', velaPrefillKey: null },
+            ],
+          },
+        ],
+      };
+
+      (dbPool.query as jest.Mock).mockImplementation(async (sql: string) => {
+        if (sql.includes('FROM children')) return { rows: [{ id: CHILD_ID }] };
+        if (sql.includes('FROM learnings')) {
+          return { rows: [{ title: 'Abafador', summary: 'Ajuda no recreio' }] };
+        }
+        return { rows: [] };
+      });
+
+      // Mock assertChildAccess pool call by spying directly on prototype or matching pool:
+      // Note BaseDomainService.assertChildAccess uses imported singleton `pool` — let's spy on assertChildAccess for unit isolation.
+      jest
+        .spyOn(service as unknown as { assertChildAccess: (c: string, u: string) => Promise<string> }, 'assertChildAccess')
+        .mockResolvedValue(USER_ID);
+
+      repo.findTemplateByIdAnyOwner.mockResolvedValue(
+        makeTemplate({ status: 'ready', schemaJson: readySchema }),
+      );
+
+      consolidatedService.getSummary.mockResolvedValue({
+        child: { id: CHILD_ID, name: 'Lucas', birthDate: '2019-05-10', notes: null },
+        generatedAt: '2026-12-01T00:00:00Z',
+        period: { from: '2025-12-01T00:00:00Z', to: '2026-12-01T00:00:00Z' },
+        assessments: { recent: [], count: 0 },
+        logs: { byType: {}, totalCount: 0 },
+        therapy: { activeTherapists: [], recentSessions: [], sessionCount: 0, byType: {} },
+        medical: {
+          activeMedications: [
+            { id: 'm1', name: 'Melatonina', dosage: '3mg', frequency: 'noite', startDate: null },
+          ],
+          comorbidities: [],
+          recentAppointments: [],
+        },
+        development: {
+          milestoneStats: { achieved: 0, inProgress: 0, notYet: 0, regressed: 0 },
+          recentCommunicationLogs: [],
+        },
+        education: {
+          plans: [
+            { id: 'e1', schoolName: 'Escola Girassol', planType: 'PEI', academicYear: '2026', startDate: '2026-02-01' },
+          ],
+          recentComms: [],
+        },
+      });
+
+      repo.save.mockImplementation(async (input) =>
+        makeSubmission({
+          id: input.id,
+          answersJson: input.answersJson,
+          prefillMetaJson: input.prefillMetaJson,
+          authorUserId: input.authorUserId ?? null,
+        }),
+      );
+
+      const submission = await runWithScope({ actingUserId: USER_ID }, () =>
+        service.create({ templateId: TEMPLATE_ID, childId: CHILD_ID }, USER_ID),
+      );
+
+      expect(submission.getAnswersJson()).toEqual({
+        f_name: 'Lucas',
+        f_meds: 'Melatonina — 3mg, noite',
+        f_school: 'Escola Girassol',
+        f_learn: '• Abafador: Ajuda no recreio',
+      });
+      expect(submission.getPrefillMetaJson().f_name).toEqual({
+        prefillKey: 'child.name',
+        sourceLabel: 'Perfil da criança',
+        verified: false,
+      });
+    });
+
+    it('rejects creating submission when template is not ready', async () => {
+      const { service, repo } = makeHarness();
+      jest
+        .spyOn(service as unknown as { assertChildAccess: (c: string, u: string) => Promise<string> }, 'assertChildAccess')
+        .mockResolvedValue(USER_ID);
+      repo.findTemplateByIdAnyOwner.mockResolvedValue(makeTemplate({ status: 'parsing' }));
+
+      await expect(
+        service.create({ templateId: TEMPLATE_ID, childId: CHILD_ID }, USER_ID),
+      ).rejects.toThrow(ValidationError);
+    });
+
+    it('rejects template owned by another unrelated user', async () => {
+      const { service, repo } = makeHarness();
+      jest
+        .spyOn(service as unknown as { assertChildAccess: (c: string, u: string) => Promise<string> }, 'assertChildAccess')
+        .mockResolvedValue(USER_ID);
+      repo.findTemplateByIdAnyOwner.mockResolvedValue(
+        makeTemplate({ userId: '99999999-9999-4999-8999-999999999999', status: 'ready' }),
+      );
+
+      await expect(
+        service.create({ templateId: TEMPLATE_ID, childId: CHILD_ID }, USER_ID),
+      ).rejects.toThrow(NotFoundError);
+    });
+  });
+
+  describe('deleteTemplate', () => {
+    it('deletes DB row first then deletes S3 source and page objects', async () => {
+      const { service, repo, storage } = makeHarness();
+      const tpl = makeTemplate();
+      repo.findTemplateById.mockResolvedValue(tpl);
+      repo.deleteTemplate.mockResolvedValue(true);
+
+      await service.deleteTemplate(TEMPLATE_ID, USER_ID);
+
+      expect(repo.deleteTemplate).toHaveBeenCalledWith(TEMPLATE_ID, USER_ID);
+      expect(storage.deleteObject).toHaveBeenCalledTimes(6); // 1 source + 5 pages
+    });
+  });
+});

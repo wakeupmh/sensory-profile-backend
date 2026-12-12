@@ -1,0 +1,131 @@
+import { Entity } from './Entity';
+
+export const SMART_FORM_TEMPLATE_STATUSES = ['uploading', 'parsing', 'ready', 'failed'] as const;
+export type SmartFormTemplateStatus = (typeof SMART_FORM_TEMPLATE_STATUSES)[number];
+
+export const SMART_FORM_FIELD_TYPES = [
+  'text',
+  'textarea',
+  'single_choice',
+  'multi_choice',
+  'boolean',
+  'scale',
+  'date',
+  'signature',
+] as const;
+export type SmartFormFieldType = (typeof SMART_FORM_FIELD_TYPES)[number];
+
+export const VELA_PREFILL_KEYS = [
+  'child.name',
+  'child.birthDate',
+  'child.age',
+  'child.notes',
+  'medical.medications',
+  'medical.comorbidities',
+  'education.schoolName',
+  'education.planType',
+  'therapy.therapists',
+  'sensory.highlights',
+  'learnings.summary',
+] as const;
+export type VelaPrefillKey = (typeof VELA_PREFILL_KEYS)[number];
+
+export interface NormalizedBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface SmartFormFieldOption {
+  value: string;
+  label: string;
+  box?: NormalizedBox;
+}
+
+export interface SmartFormFieldTarget {
+  page: number;
+  box: NormalizedBox;
+}
+
+export interface SmartFormField {
+  id: string;
+  label: string;
+  originalLabel?: string;
+  helperHint?: string | null;
+  type: SmartFormFieldType;
+  options?: SmartFormFieldOption[];
+  required?: boolean;
+  velaPrefillKey?: VelaPrefillKey | null;
+  acroformFieldName?: string | null;
+  target?: SmartFormFieldTarget | null;
+}
+
+export interface SmartFormSection {
+  id: string;
+  title: string;
+  description?: string | null;
+  pageStart?: number;
+  fields: SmartFormField[];
+}
+
+export interface AcroformFieldDescriptor {
+  name: string;
+  type: string;
+  page?: number;
+  rect?: NormalizedBox;
+  options?: string[];
+}
+
+export interface SmartFormSchema {
+  formTitle?: string;
+  language?: 'pt-BR' | 'en-US';
+  category?: string;
+  sections: SmartFormSection[];
+  acroformFields?: AcroformFieldDescriptor[];
+}
+
+export interface SmartFormTemplateProps {
+  id: string;
+  userId: string;
+  title: string;
+  sourceFilename: string;
+  sourceMime: string;
+  sourceS3Key: string;
+  pageCount: number;
+  pageS3Keys: string[];
+  parsedPagesCount: number;
+  parsingStartedAt: Date | null;
+  schemaJson: SmartFormSchema | null;
+  hasAcroform: boolean;
+  status: SmartFormTemplateStatus;
+  errorMessage: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export class SmartFormTemplate extends Entity<
+  SmartFormTemplateProps,
+  'sourceS3Key' | 'pageS3Keys'
+> {
+  protected hiddenFields() {
+    return ['sourceS3Key', 'pageS3Keys'] as const;
+  }
+
+  getId(): string { return this.props.id; }
+  getUserId(): string { return this.props.userId; }
+  getTitle(): string { return this.props.title; }
+  getSourceFilename(): string { return this.props.sourceFilename; }
+  getSourceMime(): string { return this.props.sourceMime; }
+  getSourceS3Key(): string { return this.props.sourceS3Key; }
+  getPageCount(): number { return this.props.pageCount; }
+  getPageS3Keys(): string[] { return this.props.pageS3Keys; }
+  getParsedPagesCount(): number { return this.props.parsedPagesCount; }
+  getParsingStartedAt(): Date | null { return this.props.parsingStartedAt; }
+  getSchemaJson(): SmartFormSchema | null { return this.props.schemaJson; }
+  getHasAcroform(): boolean { return this.props.hasAcroform; }
+  getStatus(): SmartFormTemplateStatus { return this.props.status; }
+  getErrorMessage(): string | null { return this.props.errorMessage; }
+  getCreatedAt(): Date { return this.props.createdAt; }
+  getUpdatedAt(): Date { return this.props.updatedAt; }
+}

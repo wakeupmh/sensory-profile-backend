@@ -31,6 +31,8 @@ import documentRoutes from './interfaces/http/routes/documentRoutes';
 import reminderRoutes from './interfaces/http/routes/reminderRoutes';
 import goalRoutes from './interfaces/http/routes/goalRoutes';
 import learningRoutes from './interfaces/http/routes/learningRoutes';
+import smartFormTemplateRoutes from './interfaces/http/routes/smartFormTemplateRoutes';
+import smartFormRoutes from './interfaces/http/routes/smartFormRoutes';
 import notificationPreferencesRoutes from './interfaces/http/routes/notificationPreferencesRoutes';
 import pushSubscriptionRoutes from './interfaces/http/routes/pushSubscriptionRoutes';
 import reminderDigestRoutes from './interfaces/http/routes/reminderDigestRoutes';
@@ -156,6 +158,8 @@ export function createApp(dbPool: Pool = pool): express.Express {
   app.use('/api/reminders', reminderRoutes);
   app.use('/api/goals', goalRoutes);
   app.use('/api/learnings', learningRoutes);
+  app.use('/api/smart-forms/templates', smartFormTemplateRoutes);
+  app.use('/api/smart-forms', smartFormRoutes);
   app.use('/api/notifications/preferences', notificationPreferencesRoutes);
   app.use('/api/notifications/push-subscriptions', pushSubscriptionRoutes);
   app.use('/api/system/reminder-digest', reminderDigestRoutes);
