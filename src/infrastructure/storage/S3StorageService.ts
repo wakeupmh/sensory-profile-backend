@@ -100,4 +100,19 @@ export class S3StorageService {
     if (!response.Body) throw new Error(`Empty S3 object: ${key}`);
     return response.Body.transformToString();
   }
+
+  /**
+   * Reads a binary object into memory (used for feeding uploaded smart-form
+   * page images or small PDFs into Bedrock Claude multimodal calls).
+   */
+  async getObjectBuffer(key: string): Promise<Buffer> {
+    const command = new GetObjectCommand({
+      Bucket: this.getBucket(),
+      Key: key,
+    });
+    const response = await this.getClient().send(command);
+    if (!response.Body) throw new Error(`Empty S3 object: ${key}`);
+    const bytes = await response.Body.transformToByteArray();
+    return Buffer.from(bytes);
+  }
 }
