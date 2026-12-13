@@ -22,6 +22,7 @@ const TABLE = defineTable({
       cast: '::jsonb',
     }),
     notes: col.nullable('notes', read.textOrNull),
+    clientRequestId: col.immutable('client_request_id', read.textOrNull),
     createdAt: col.createdAt(),
     updatedAt: col.updatedAt(),
   } satisfies ColumnsFor<DailyLogProps>,
@@ -38,6 +39,16 @@ const TABLE = defineTable({
 // resumo do mês soma os valores.
 const SUMMARY = ['id', 'childId', 'logType', 'occurredAt', 'data', 'notes', 'createdAt'] as const;
 
+/** A repeated (owner, key) becomes a no-op: `RETURNING` then yields no row. */
+export function onKeyConflictDoNothing(insertSql: string): string {
+  const out = insertSql.replace(
+    /RETURNING \*\s*$/,
+    'ON CONFLICT (user_id, client_request_id) WHERE client_request_id IS NOT NULL DO NOTHING\n       RETURNING *',
+  );
+  if (!out.includes('ON CONFLICT')) throw new Error('daily_logs insert has an unexpected shape');
+  return out;
+}
+
 export class PgDailyLogRepository implements DailyLogRepository {
   private toEntity(row: Record<string, unknown>): DailyLog {
     return new DailyLog(TABLE.mapRow(row));
@@ -45,8 +56,18 @@ export class PgDailyLogRepository implements DailyLogRepository {
 
   async save(input: DailyLogCreateInput): Promise<DailyLog> {
     const { sql, params } = TABLE.insert(input);
-    const result = await pool.query(sql, params);
-    return this.toEntity(result.rows[0]);
+    if (!input.clientRequestId) {
+      const result = await pool.query(sql, params);
+      return this.toEntity(result.rows[0]);
+    }
+    const inserted = await pool.query(onKeyConflictDoNothing(sql), params);
+    if (inserted.rows.length > 0) return this.toEntity(inserted.rows[0]);
+    // Same key already used by this owner: a resend. Return what was stored.
+    const existing = await pool.query(
+      `SELECT * FROM daily_logs WHERE user_id = $1 AND client_request_id = $2`,
+      [input.userId, input.clientRequestId],
+    );
+    return this.toEntity(existing.rows[0]);
   }
 
   async findById(id: string, userId: string): Promise<DailyLog | null> {
