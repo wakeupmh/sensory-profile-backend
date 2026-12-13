@@ -183,6 +183,7 @@ describe('ReminderDigestService', () => {
       'user@example.com',
       expect.stringContaining('2'),
       expect.any(String),
+      expect.stringContaining('Enviado com cuidado pela Vela'),
     );
     expect(result.usersNotified).toBe(1);
     expect(result.emailsSent).toBe(1);
@@ -235,7 +236,7 @@ describe('ReminderDigestService', () => {
     const result = await service.run();
 
     expect(emailService.sendEmail).toHaveBeenCalledTimes(1);
-    expect(emailService.sendEmail).toHaveBeenCalledWith('ok@example.com', expect.any(String), expect.any(String));
+    expect(emailService.sendEmail).toHaveBeenCalledWith('ok@example.com', expect.any(String), expect.any(String), expect.any(String));
     expect(result.usersChecked).toBe(2);
     expect(result.usersNotified).toBe(1);
   });
