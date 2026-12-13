@@ -14,6 +14,9 @@ export const goalDomainEnum = z.enum(GOAL_DOMAINS);
 export const GOAL_STATUSES = ['active', 'achieved', 'paused', 'discontinued'] as const;
 export const goalStatusEnum = z.enum(GOAL_STATUSES);
 
+export const GOAL_MEASURES = ['number', 'support'] as const;
+export const goalMeasureEnum = z.enum(GOAL_MEASURES);
+
 export const createGoalSchema = z.object({
   childId: z.string().uuid(),
   domain: goalDomainEnum,
@@ -23,6 +26,7 @@ export const createGoalSchema = z.object({
   baselineValue: z.number().nullable().optional(),
   targetValue: z.number().nullable().optional(),
   unit: z.string().max(50).nullable().optional(),
+  measure: goalMeasureEnum.optional(),
   status: goalStatusEnum.optional(),
   targetDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
   sourceEducationPlanId: z.string().uuid().nullable().optional(),
