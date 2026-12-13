@@ -87,6 +87,12 @@ const TABLES_INTENTIONALLY_NOT_CHILD_SCOPED = new Map([
     // quem está numa equipe enxergar as concessões das outras.
     'ACL do care team: autorizada por granted_by_user_id/member_user_id, sem coluna user_id',
   ],
+  [
+    'professional_child_views',
+    // Marca de "última visita" do profissional no painel de pacientes: é do
+    // profissional (viewer_user_id), não dado da criança, e não tem user_id.
+    'última visita do profissional: chaveada por viewer_user_id, sem coluna user_id',
+  ],
 ]);
 
 describe('cobertura do escopo de delegação', () => {
