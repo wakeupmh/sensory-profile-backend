@@ -33,14 +33,17 @@ export class EmailService {
     return from;
   }
 
-  async sendEmail(to: string, subject: string, textBody: string): Promise<void> {
+  async sendEmail(to: string, subject: string, textBody: string, htmlBody?: string): Promise<void> {
     const command = new SendEmailCommand({
       FromEmailAddress: this.getFromAddress(),
       Destination: { ToAddresses: [to] },
       Content: {
         Simple: {
           Subject: { Data: subject, Charset: 'UTF-8' },
-          Body: { Text: { Data: textBody, Charset: 'UTF-8' } },
+          Body: {
+            Text: { Data: textBody, Charset: 'UTF-8' },
+            ...(htmlBody ? { Html: { Data: htmlBody, Charset: 'UTF-8' } } : {}),
+          },
         },
       },
     });

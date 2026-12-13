@@ -5,6 +5,7 @@ import { PushSubscription } from '../../domain/entities/PushSubscription';
 import { UpcomingReminderService, UpcomingReminderItem } from './UpcomingReminderService';
 import { EmailService } from '../../infrastructure/email/EmailService';
 import { WebPushService, PushSubscriptionGoneError } from '../../infrastructure/push/WebPushService';
+import { renderVelaEmail } from '../../infrastructure/email/velaLayout';
 import logger from '../../infrastructure/utils/logger';
 
 // Reminders due within this window get notified. Matches the default
@@ -37,7 +38,7 @@ function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString('pt-BR');
 }
 
-function buildDigestEmail(items: UpcomingReminderItem[]): { subject: string; body: string } {
+export function buildDigestEmail(items: UpcomingReminderItem[]): { subject: string; body: string; html: string } {
   const subject =
     items.length === 1
       ? 'Você tem 1 lembrete próximo'
@@ -46,19 +47,20 @@ function buildDigestEmail(items: UpcomingReminderItem[]): { subject: string; bod
   const lines = items
     .slice()
     .sort((a, b) => a.dueAt.localeCompare(b.dueAt))
-    .map((item) => `- ${item.title} — ${formatDate(item.dueAt)}`);
+    .map((item) => `${item.title} — ${formatDate(item.dueAt)}`);
 
-  const body = `Olá!
+  const frontend = process.env.FRONTEND_URL;
+  const { html, text: body } = renderVelaEmail({
+    heading: 'Olá!',
+    paragraphs: ['Aqui estão os lembretes que vencem nos próximos dias:'],
+    items: lines,
+    outro: ['Acesse o app para ver mais detalhes ou marcar como concluído.'],
+    button: frontend ? { label: 'Abrir a Vela', url: frontend } : undefined,
+    reason:
+      'Você recebeu este e-mail porque ativou lembretes por e-mail. Você pode desativá-los a qualquer momento nas preferências de notificação.',
+  });
 
-Aqui estão os lembretes que vencem nos próximos dias:
-
-${lines.join('\n')}
-
-Acesse o app para ver mais detalhes ou marcar como concluído.
-
-Você pode desativar esses e-mails a qualquer momento nas preferências de notificação.`;
-
-  return { subject, body };
+  return { subject, body, html };
 }
 
 function buildDigestPush(items: UpcomingReminderItem[]): { title: string; body: string } {
@@ -178,9 +180,9 @@ export class ReminderDigestService {
     const unsent = items.filter((item) => reserved.has(reminderKey(item)));
     if (unsent.length === 0) return false;
 
-    const { subject, body } = buildDigestEmail(unsent);
+    const { subject, body, html } = buildDigestEmail(unsent);
     try {
-      await this.emailService.sendEmail(email, subject, body);
+      await this.emailService.sendEmail(email, subject, body, html);
       result.emailsSent += 1;
       return true;
     } catch (sendError) {
