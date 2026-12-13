@@ -103,9 +103,9 @@ export class SharedChildController {
     const profIds = await this.myProfessionalIds(userId);
     await this.assertScope(childId, profIds, 'assessments');
     logger.info(`[sharedChild.assessments] childId=${childId} reader=${userId}`);
-    const rows = await this.dataService.getAssessments(childId);
+    const data = await this.dataService.getAssessments(childId);
     await this.logRead(userId, childId, profIds, 'child_assessments');
-    jsonResponse(res, rows, 200, { count: rows.length });
+    jsonResponse(res, data);
   });
 
   getDailyLogs = asyncHandler(async (req: Request, res: Response) => {
@@ -115,9 +115,9 @@ export class SharedChildController {
     const profIds = await this.myProfessionalIds(userId);
     await this.assertScope(childId, profIds, 'daily_logs');
     logger.info(`[sharedChild.dailyLogs] childId=${childId} reader=${userId}`);
-    const rows = await this.dataService.getDailyLogs(childId);
+    const data = await this.dataService.getDailyLogs(childId);
     await this.logRead(userId, childId, profIds, 'child_daily_logs');
-    jsonResponse(res, rows, 200, { count: rows.length });
+    jsonResponse(res, data);
   });
 
   getTherapy = asyncHandler(async (req: Request, res: Response) => {
@@ -127,9 +127,9 @@ export class SharedChildController {
     const profIds = await this.myProfessionalIds(userId);
     await this.assertScope(childId, profIds, 'therapy');
     logger.info(`[sharedChild.therapy] childId=${childId} reader=${userId}`);
-    const rows = await this.dataService.getTherapy(childId);
+    const data = await this.dataService.getTherapy(childId);
     await this.logRead(userId, childId, profIds, 'child_therapy');
-    jsonResponse(res, rows, 200, { count: rows.length });
+    jsonResponse(res, data);
   });
 
   getMedical = asyncHandler(async (req: Request, res: Response) => {

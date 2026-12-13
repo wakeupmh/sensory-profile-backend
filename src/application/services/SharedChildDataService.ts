@@ -16,6 +16,26 @@ export interface SharedChildSummary {
  * child_id alone is enough to select the right rows regardless of which
  * user owns the child — there's no need to know or pass the owner's userId.
  */
+/** Same window as the consolidated report's default period. */
+const PERIOD_DAYS = 90;
+
+function periodStart(now = new Date()): string {
+  const from = new Date(now);
+  from.setDate(from.getDate() - PERIOD_DAYS);
+  from.setHours(0, 0, 0, 0);
+  return from.toISOString();
+}
+
+function toIso(v: unknown): string | null {
+  if (v == null) return null;
+  return v instanceof Date ? v.toISOString() : String(v);
+}
+
+function toDateOnly(v: unknown): string | null {
+  if (v == null) return null;
+  return v instanceof Date ? v.toISOString().slice(0, 10) : String(v);
+}
+
 export class SharedChildDataService {
   constructor(private readonly pool: Pool) {}
 
@@ -141,85 +161,164 @@ export class SharedChildDataService {
     return map;
   }
 
+  // The professional's child page renders these with the same section
+  // components as the consolidated report, so each domain returns that
+  // report's section shape (camelCase, aggregated), not raw rows.
+
   async getAssessments(childId: string) {
-    const result = await this.pool.query(
-      `SELECT id, instrument_id, assessment_date, created_at
-       FROM sensory_assessments
-       WHERE child_id = $1
-       ORDER BY assessment_date DESC
-       LIMIT 50`,
-      [childId],
-    );
-    return result.rows;
+    const [recent, count] = await Promise.all([
+      this.pool.query(
+        `SELECT id, instrument_id, assessment_date, scores_json
+         FROM sensory_assessments WHERE child_id = $1
+         ORDER BY assessment_date DESC NULLS LAST LIMIT 5`,
+        [childId],
+      ),
+      this.pool.query(`SELECT COUNT(*)::int AS cnt FROM sensory_assessments WHERE child_id = $1`, [childId]),
+    ]);
+    return {
+      recent: recent.rows.map((r) => ({
+        id: r.id as string,
+        instrumentId: r.instrument_id as string,
+        completedAt: toIso(r.assessment_date),
+        scoresJson: (r.scores_json ?? null) as Record<string, unknown> | null,
+      })),
+      count: Number(count.rows[0]?.cnt ?? 0),
+    };
   }
 
   async getDailyLogs(childId: string) {
     const result = await this.pool.query(
-      `SELECT id, log_type, occurred_at, data, notes
-       FROM daily_logs
-       WHERE child_id = $1
-       ORDER BY occurred_at DESC
-       LIMIT 100`,
-      [childId],
+      `SELECT log_type, COUNT(*)::int AS cnt FROM daily_logs
+       WHERE child_id = $1 AND occurred_at >= $2 GROUP BY log_type`,
+      [childId, periodStart()],
     );
-    return result.rows;
+    const byType: Record<string, number> = {};
+    for (const r of result.rows) byType[r.log_type as string] = Number(r.cnt);
+    return { byType, totalCount: Object.values(byType).reduce((a, b) => a + b, 0) };
   }
 
   async getTherapy(childId: string) {
-    const result = await this.pool.query(
-      `SELECT ts.id, ts.therapy_type, ts.occurred_at, ts.duration_minutes, ts.notes,
-              t.name AS therapist_name, t.specialty AS therapist_specialty
-       FROM therapy_sessions ts
-       LEFT JOIN therapists t ON ts.therapist_id = t.id
-       WHERE ts.child_id = $1
-       ORDER BY ts.occurred_at DESC
-       LIMIT 100`,
-      [childId],
-    );
-    return result.rows;
+    const from = periodStart();
+    const [sessions, agg, therapists] = await Promise.all([
+      this.pool.query(
+        `SELECT ts.id, ts.therapy_type, ts.occurred_at, ts.duration_minutes, t.name AS therapist_name
+         FROM therapy_sessions ts LEFT JOIN therapists t ON ts.therapist_id = t.id
+         WHERE ts.child_id = $1 AND ts.occurred_at >= $2
+         ORDER BY ts.occurred_at DESC LIMIT 10`,
+        [childId, from],
+      ),
+      this.pool.query(
+        `SELECT therapy_type, COUNT(*)::int AS cnt FROM therapy_sessions
+         WHERE child_id = $1 AND occurred_at >= $2 GROUP BY therapy_type`,
+        [childId, from],
+      ),
+      this.pool.query(
+        `SELECT DISTINCT t.id, t.name, t.specialty FROM therapists t
+         JOIN therapy_sessions ts ON ts.therapist_id = t.id
+         WHERE ts.child_id = $1 AND ts.occurred_at >= $2`,
+        [childId, from],
+      ),
+    ]);
+    const byType: Record<string, number> = {};
+    for (const r of agg.rows) byType[r.therapy_type as string] = Number(r.cnt);
+    return {
+      activeTherapists: therapists.rows.map((r) => ({ id: r.id as string, name: r.name as string, specialty: r.specialty as string })),
+      recentSessions: sessions.rows.map((r) => ({
+        id: r.id as string,
+        therapyType: r.therapy_type as string,
+        occurredAt: toIso(r.occurred_at) as string,
+        durationMinutes: r.duration_minutes != null ? Number(r.duration_minutes) : null,
+        therapistName: (r.therapist_name ?? null) as string | null,
+      })),
+      sessionCount: Object.values(byType).reduce((a, b) => a + b, 0),
+      byType,
+    };
   }
 
   async getMedical(childId: string) {
-    const [medications, comorbidities, appointments] = await Promise.all([
+    const [medications, comorbidities, recent, upcoming] = await Promise.all([
       this.pool.query(
-        `SELECT id, name, dosage, frequency, start_date, end_date, prescribing_doctor, active
-         FROM medications WHERE child_id = $1 ORDER BY active DESC, start_date DESC NULLS LAST`,
+        `SELECT id, name, dosage, frequency, start_date FROM medications
+         WHERE child_id = $1 AND active = true ORDER BY created_at DESC`,
         [childId],
       ),
       this.pool.query(
-        `SELECT id, condition_name, icd_code, diagnosis_date, diagnosing_doctor
-         FROM comorbidities WHERE child_id = $1 ORDER BY diagnosis_date DESC NULLS LAST`,
+        `SELECT id, condition_name, icd_code FROM comorbidities
+         WHERE child_id = $1 ORDER BY diagnosis_date DESC NULLS LAST`,
         [childId],
       ),
       this.pool.query(
-        `SELECT id, doctor_name, specialty, clinic_name, occurred_at, summary, follow_up_date
-         FROM medical_appointments WHERE child_id = $1 ORDER BY occurred_at DESC LIMIT 50`,
+        `SELECT id, specialty, occurred_at, follow_up_date FROM medical_appointments
+         WHERE child_id = $1 AND occurred_at >= $2 AND occurred_at <= now()
+         ORDER BY occurred_at DESC LIMIT 5`,
+        [childId, periodStart()],
+      ),
+      this.pool.query(
+        `SELECT id, specialty, doctor_name, occurred_at FROM medical_appointments
+         WHERE child_id = $1 AND occurred_at > now()
+         ORDER BY occurred_at ASC LIMIT 5`,
         [childId],
       ),
     ]);
     return {
-      medications: medications.rows,
-      comorbidities: comorbidities.rows,
-      appointments: appointments.rows,
+      activeMedications: medications.rows.map((r) => ({
+        id: r.id as string,
+        name: r.name as string,
+        dosage: (r.dosage ?? null) as string | null,
+        frequency: (r.frequency ?? null) as string | null,
+        startDate: toDateOnly(r.start_date),
+      })),
+      comorbidities: comorbidities.rows.map((r) => ({
+        id: r.id as string,
+        conditionName: r.condition_name as string,
+        icdCode: (r.icd_code ?? null) as string | null,
+      })),
+      recentAppointments: recent.rows.map((r) => ({
+        id: r.id as string,
+        specialty: r.specialty as string,
+        occurredAt: toIso(r.occurred_at) as string,
+        followUpDate: toDateOnly(r.follow_up_date),
+      })),
+      // Not in the consolidated report: lets the professional open the prep sheet.
+      upcomingAppointments: upcoming.rows.map((r) => ({
+        id: r.id as string,
+        specialty: (r.specialty ?? null) as string | null,
+        doctorName: (r.doctor_name ?? null) as string | null,
+        occurredAt: toIso(r.occurred_at) as string,
+      })),
     };
   }
 
   async getDevelopment(childId: string) {
-    const [milestones, communicationLogs] = await Promise.all([
+    const [milestones, comms] = await Promise.all([
       this.pool.query(
-        `SELECT id, title, category, status, achieved_date, target_date
-         FROM developmental_milestones WHERE child_id = $1 ORDER BY created_at DESC`,
+        `SELECT status, COUNT(*)::int AS cnt FROM developmental_milestones
+         WHERE child_id = $1 GROUP BY status`,
         [childId],
       ),
       this.pool.query(
-        `SELECT id, occurred_at, entry_type, description, words_count
-         FROM communication_logs WHERE child_id = $1 ORDER BY occurred_at DESC LIMIT 50`,
-        [childId],
+        `SELECT id, entry_type, occurred_at, words_count, description FROM communication_logs
+         WHERE child_id = $1 AND occurred_at >= $2 ORDER BY occurred_at DESC LIMIT 5`,
+        [childId, periodStart()],
       ),
     ]);
+    const milestoneStats = { achieved: 0, inProgress: 0, notYet: 0, regressed: 0 };
+    const key: Record<string, keyof typeof milestoneStats> = {
+      achieved: 'achieved', in_progress: 'inProgress', not_yet: 'notYet', regressed: 'regressed',
+    };
+    for (const r of milestones.rows) {
+      const k = key[r.status as string];
+      if (k) milestoneStats[k] = Number(r.cnt);
+    }
     return {
-      milestones: milestones.rows,
-      communicationLogs: communicationLogs.rows,
+      milestoneStats,
+      recentCommunicationLogs: comms.rows.map((r) => ({
+        id: r.id as string,
+        entryType: r.entry_type as string,
+        occurredAt: toIso(r.occurred_at) as string,
+        wordsCount: r.words_count != null ? Number(r.words_count) : null,
+        description: (r.description ?? null) as string | null,
+      })),
     };
   }
 }
