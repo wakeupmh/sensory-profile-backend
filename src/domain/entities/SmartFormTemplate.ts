@@ -27,6 +27,8 @@ export const VELA_PREFILL_KEYS = [
   'therapy.therapists',
   'sensory.highlights',
   'learnings.summary',
+  'form.today',
+  'assessment.item',
 ] as const;
 export type VelaPrefillKey = (typeof VELA_PREFILL_KEYS)[number];
 
@@ -59,6 +61,56 @@ export interface SmartFormField {
   velaPrefillKey?: VelaPrefillKey | null;
   acroformFieldName?: string | null;
   target?: SmartFormFieldTarget | null;
+  // ── Form compiler output (optional; absent on templates parsed before it) ──
+  /** Short plain-language question (low-literacy friendly). May contain the {crianca} token. */
+  plainQuestion?: string | null;
+  /** Concrete everyday example that makes the question easy to picture. */
+  example?: string | null;
+  /** Who should answer: caregiver (default), the professional, or office-only boxes. */
+  audience?: SmartFormFieldAudience;
+  /** Value Vela can fill on its own. */
+  autoValue?: 'today' | null;
+  /** Fields sharing the same answer scale (e.g. a 5-point frequency grid). */
+  scaleGroupId?: string | null;
+  /** Item of a standardized instrument Vela already stores answers for. */
+  instrumentRef?: SmartFormInstrumentRef | null;
+}
+
+export const SMART_FORM_FIELD_AUDIENCES = ['caregiver', 'professional', 'office'] as const;
+export type SmartFormFieldAudience = (typeof SMART_FORM_FIELD_AUDIENCES)[number];
+
+export const KNOWN_INSTRUMENT_IDS = ['mchat-r', 'atec'] as const;
+export type KnownInstrumentId = (typeof KNOWN_INSTRUMENT_IDS)[number];
+
+export interface SmartFormInstrumentRef {
+  instrumentId: KnownInstrumentId;
+  /** 1-based item number as printed on the paper form (ATEC: 1..77 across subscales). */
+  itemNumber: number;
+}
+
+export interface SmartFormScaleGroupOption {
+  value: string;
+  /** Plain-language label, e.g. "Quase todo dia". */
+  plainLabel: string;
+  /** Optional rule of thumb, e.g. "9 em cada 10 vezes". */
+  hint?: string | null;
+  /** Visual intensity 1..5 (how often / how much); null for "não se aplica"-style options. */
+  level?: number | null;
+}
+
+export interface SmartFormScaleGroup {
+  id: string;
+  /** One or two sentences explaining how to answer this block of questions. */
+  intro?: string | null;
+  options: SmartFormScaleGroupOption[];
+}
+
+export interface SmartFormCompileState {
+  status: 'pending' | 'done' | 'failed';
+  /** Number of fields (in reading order) already compiled. */
+  cursor: number;
+  total: number;
+  version: number;
 }
 
 export interface SmartFormSection {
@@ -83,6 +135,10 @@ export interface SmartFormSchema {
   category?: string;
   sections: SmartFormSection[];
   acroformFields?: AcroformFieldDescriptor[];
+  scaleGroups?: SmartFormScaleGroup[];
+  compile?: SmartFormCompileState;
+  /** Set when the compiler recognizes a standardized instrument Vela knows. */
+  knownInstrument?: KnownInstrumentId | null;
 }
 
 export interface SmartFormTemplateProps {
