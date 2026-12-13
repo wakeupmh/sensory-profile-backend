@@ -80,6 +80,7 @@ export const CHILD_LINKED_QUERIES = {
   medications: `SELECT * FROM medications WHERE user_id = $1 AND child_id = $2 ORDER BY created_at`,
   comorbidities: `SELECT * FROM comorbidities WHERE user_id = $1 AND child_id = $2 ORDER BY created_at`,
   medicalAppointments: `SELECT * FROM medical_appointments WHERE user_id = $1 AND child_id = $2 ORDER BY occurred_at`,
+  appointmentQuestions: `SELECT * FROM appointment_questions WHERE user_id = $1 AND child_id = $2 ORDER BY created_at`,
   developmentalMilestones: `SELECT * FROM developmental_milestones WHERE user_id = $1 AND child_id = $2 ORDER BY created_at`,
   communicationLogs: `SELECT * FROM communication_logs WHERE user_id = $1 AND child_id = $2 ORDER BY occurred_at`,
   educationPlans: `SELECT * FROM education_plans WHERE user_id = $1 AND child_id = $2 ORDER BY start_date`,

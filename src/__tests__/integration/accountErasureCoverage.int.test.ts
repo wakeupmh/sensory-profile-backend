@@ -79,6 +79,7 @@ const ERASED_DIRECTLY = new Set([
  */
 const ERASED_BY_CASCADE = new Map([
   ['ai_summaries.user_id', 'children'],
+  ['appointment_questions.user_id', 'children'],
   ['anamnese_shares.granted_by_user_id', 'anamneses / professionals'],
   ['assessment_shares.granted_by_user_id', 'sensory_assessments / professionals'],
   ['caregiver_shares.owner_user_id', 'children'],

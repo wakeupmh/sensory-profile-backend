@@ -90,6 +90,7 @@ const ACCOUNT_SCOPED_DELETES = [
  * conhecido, não esquecido.
  */
 export const AUTHOR_ATTRIBUTED_TABLES = [
+  'appointment_questions',
   'communication_logs',
   'comorbidities',
   'daily_logs',

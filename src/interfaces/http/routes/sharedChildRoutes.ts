@@ -7,10 +7,11 @@ import { SharedChildDataService } from '../../../application/services/SharedChil
 import { professionalService } from './professionalRoutes';
 import { childShareRepository, professionalNoteService, accessLogService } from './childRoutes';
 
+import { appointmentPrepService } from './appointmentPrepDeps';
 import { ProfessionalNoteController } from '../controllers/ProfessionalNoteController';
 
 const dataService = new SharedChildDataService(pool);
-const controller = new SharedChildController(professionalService, childShareRepository, dataService, accessLogService);
+const controller = new SharedChildController(professionalService, childShareRepository, dataService, accessLogService, appointmentPrepService);
 
 const professionalNoteController = new ProfessionalNoteController(
   professionalNoteService,
@@ -26,6 +27,7 @@ router.get('/:childId/assessments', controller.getAssessments.bind(controller));
 router.get('/:childId/daily-logs', controller.getDailyLogs.bind(controller));
 router.get('/:childId/therapy', controller.getTherapy.bind(controller));
 router.get('/:childId/medical', controller.getMedical.bind(controller));
+router.get('/:childId/appointments/:appointmentId/prep', controller.getAppointmentPrep.bind(controller));
 router.get('/:childId/development', controller.getDevelopment.bind(controller));
 
 // Limited write: professional-authored notes, never mutating the owner's own records.

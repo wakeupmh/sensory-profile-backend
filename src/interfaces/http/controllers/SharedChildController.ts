@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { ProfessionalService } from '../../../application/services/ProfessionalService';
 import { ChildShareRepository } from '../../../domain/repositories/ChildShareRepository';
 import { SharedChildDataService } from '../../../application/services/SharedChildDataService';
+import { AppointmentPrepService } from '../../../application/services/AppointmentPrepService';
 import { AccessLogService } from '../../../application/services/AccessLogService';
 import { ChildShareScope } from '../../../domain/entities/ChildShare';
 import { NotFoundError } from '../../../infrastructure/utils/errors/CustomErrors';
@@ -24,6 +25,7 @@ export class SharedChildController {
     private readonly childShareRepo: ChildShareRepository,
     private readonly dataService: SharedChildDataService,
     private readonly accessLogService: AccessLogService,
+    private readonly appointmentPrepService?: Pick<AppointmentPrepService, 'getPrepForSharedProfessional'>,
   ) {}
 
   private async myProfessionalIds(userId: string): Promise<string[]> {
@@ -126,6 +128,37 @@ export class SharedChildController {
     logger.info(`[sharedChild.development] childId=${childId} reader=${userId}`);
     const data = await this.dataService.getDevelopment(childId);
     await this.logRead(userId, childId, profIds, 'child_development');
+    jsonResponse(res, data);
+  });
+
+  /**
+   * Preparo de uma consulta, para o profissional com o escopo `medical`. Os
+   * outros blocos do resumo só aparecem se o share também os concede.
+   */
+  getAppointmentPrep = asyncHandler(async (req: Request, res: Response) => {
+    const { childId, appointmentId } = req.params;
+    assertValidId(childId, 'child ID');
+    assertValidId(appointmentId, 'appointment ID');
+    const userId = requireUserId(req);
+    const profIds = await this.myProfessionalIds(userId);
+    await this.assertScope(childId, profIds, 'medical');
+    if (!this.appointmentPrepService) throw new NotFoundError('Consulta médica', appointmentId);
+    const has = (scope: ChildShareScope) => this.childShareRepo.hasScope(childId, profIds, scope);
+    const [logs, therapy, development, assessments] = await Promise.all([
+      has('daily_logs'),
+      has('therapy'),
+      has('development'),
+      has('assessments'),
+    ]);
+    logger.info(`[sharedChild.appointmentPrep] childId=${childId} reader=${userId}`);
+    const data = await this.appointmentPrepService.getPrepForSharedProfessional(childId, appointmentId, {
+      logs,
+      therapy,
+      goals: therapy || development,
+      medical: true,
+      assessments,
+    });
+    await this.logRead(userId, childId, profIds, 'child_appointment_prep');
     jsonResponse(res, data);
   });
 }
