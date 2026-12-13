@@ -94,12 +94,6 @@ export class PgGoalCommentRepository implements GoalCommentRepository {
     return { id: row.id as string, userId: row.user_id as string, childId: row.child_id as string };
   }
 
-  async findFamilyDisplayName(userId: string): Promise<string | null> {
-    const result = await pool.query(`SELECT email FROM user_profiles WHERE user_id = $1`, [userId]);
-    const email = result.rows[0]?.email as string | null | undefined;
-    return email ? email.split('@')[0] : null;
-  }
-
   async findCareTeamMember(childId: string, memberUserId: string): Promise<{ name: string; role: string } | null> {
     const result = await pool.query(
       `SELECT member_name, role FROM care_team_members

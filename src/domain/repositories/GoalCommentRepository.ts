@@ -33,8 +33,6 @@ export interface GoalCommentRepository {
   progressEntryBelongsToGoal(entryId: string, goalId: string): Promise<boolean>;
   /** Goal by id, only if it belongs to the given child (professional path, after the share check). */
   findGoalForChild(goalId: string, childId: string): Promise<GoalRef | null>;
-  /** Email-derived display name for a family author, when known. */
-  findFamilyDisplayName(userId: string): Promise<string | null>;
   /** Active care-team membership of this user on this child: name + role. */
   findCareTeamMember(childId: string, memberUserId: string): Promise<{ name: string; role: string } | null>;
   findProfessional(professionalId: string): Promise<{ name: string; profession: string | null } | null>;

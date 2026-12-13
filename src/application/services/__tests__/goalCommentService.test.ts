@@ -29,7 +29,7 @@ function comment(overrides: Partial<GoalCommentProps> = {}): GoalComment {
     progressEntryId: null,
     authorUserId: OWNER,
     authorRole: 'family',
-    authorName: 'ana',
+    authorName: null,
     authorSpecialty: null,
     content: 'oi',
     createdAt: new Date('2026-12-01T10:00:00Z'),
@@ -48,7 +48,6 @@ function setup() {
     findGoalForChild: jest.fn().mockImplementation(async (goalId: string, childId: string) =>
       goalId === GOAL && childId === CHILD ? { id: GOAL, userId: OWNER, childId: CHILD } : null,
     ),
-    findFamilyDisplayName: jest.fn().mockResolvedValue('ana'),
     findCareTeamMember: jest.fn().mockResolvedValue({ name: 'Bia', role: 'fonoaudiologia' }),
     findProfessional: jest.fn().mockResolvedValue({ name: 'Dra. Carla', profession: 'Terapeuta ocupacional' }),
   };
@@ -85,7 +84,7 @@ describe('GoalCommentService', () => {
         userId: OWNER,
         authorUserId: OWNER,
         authorRole: 'family',
-        authorName: 'ana',
+        authorName: null,
         professionalId: null,
         progressEntryId: ENTRY,
       }),

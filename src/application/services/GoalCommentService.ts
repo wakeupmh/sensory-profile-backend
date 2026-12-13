@@ -85,7 +85,9 @@ export class GoalCommentService {
     }
     return {
       authorRole: 'family' as const,
-      authorName: await this.repo.findFamilyDisplayName(actorUserId),
+      // No family display name exists; never derive one from the email, which
+      // professionals reading the thread must not see. The UI shows "Família".
+      authorName: null,
       authorSpecialty: null,
     };
   }
