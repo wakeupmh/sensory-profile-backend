@@ -119,6 +119,21 @@ export interface SmartFormSection {
   description?: string | null;
   pageStart?: number;
   fields: SmartFormField[];
+  /** Compiler output: what the conversational guide says around this block. */
+  guide?: SmartFormSectionGuide | null;
+}
+
+/**
+ * Lines the guide says around a block of questions. Reactions describe what
+ * the caregiver marked without judging it (no "good/bad", no diagnosis).
+ */
+export interface SmartFormSectionGuide {
+  /** Opens the block, e.g. "Agora algumas perguntas sobre barulhos." */
+  intro?: string | null;
+  /** Said when most answers in the block sit at the frequent/intense end. */
+  reactionHigh?: string | null;
+  /** Said when most answers sit at the rare/mild end. */
+  reactionLow?: string | null;
 }
 
 export interface AcroformFieldDescriptor {

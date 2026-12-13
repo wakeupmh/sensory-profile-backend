@@ -18,7 +18,7 @@ import {
   SmartFormSchema,
 } from '../../domain/entities/SmartFormTemplate';
 
-export const COMPILER_VERSION = 1;
+export const COMPILER_VERSION = 2;
 /** Fields per Bedrock call: keeps each poll well inside the 60s Lambda budget. */
 export const COMPILE_CHUNK_SIZE = 20;
 /** Minimum number of fields sharing an answer scale before it becomes a group. */
@@ -128,11 +128,18 @@ Para cada grupo de escala ("scaleGroups") recebido, escreva:
 - "intro": 1–2 frases simples explicando como responder esse bloco de perguntas.
 - para cada opção, "plainLabel" (até 4 palavras, ex.: "Quase todo dia"), "hint" (regra prática curta, ex.: "9 de cada 10 vezes") e "level": inteiro de 1 a 5 indicando o quanto/quantas vezes (5 = mais frequente/intenso, 1 = menos), ou null para opções fora da escala ("não se aplica", "não sei"). Mantenha o mesmo "value".
 
+Para cada seção ("sections") recebida, escreva o que a guia do Vela diz em volta desse bloco, num tom caloroso, simples e curto (até ~15 palavras cada), usando {crianca} quando falar da criança:
+- "intro": abre o bloco dizendo do que ele trata (ex.: "Agora algumas perguntas sobre barulhos e sons."). Não repita o título técnico.
+- "reactionHigh": dita quando o cuidador marcou quase tudo no lado "frequente/intenso". DESCREVA o que foi marcado e agradeça; NÃO diga se é bom ou ruim, NÃO interprete, NÃO diagnostique, NÃO prometa nada (ex.: "Pelo que você contou, sons fazem parte de muitos momentos de {crianca}. Obrigada por contar.").
+- "reactionLow": dita quando marcou quase tudo no lado "raro/leve", com as mesmas regras (ex.: "Pelo que você marcou, isso quase não aparece no dia a dia de {crianca}.").
+- Use null em "reactionHigh"/"reactionLow" quando a seção não for de perguntas com escala de frequência ou intensidade.
+
 Responda SOMENTE com JSON válido (sem markdown):
 {
   "knownInstrument": null | "mchat-r" | "atec",
   "fields": [{ "id": "…", "plainQuestion": "…", "example": "Ex.: …" | null, "audience": "caregiver" | "professional" | "office", "autoValue": "today" | null, "instrumentRef": null | { "instrumentId": "…", "itemNumber": 1 } }],
-  "scaleGroups": [{ "id": "…", "intro": "…", "options": [{ "value": "…", "plainLabel": "…", "hint": "…", "level": 5 }] }]
+  "scaleGroups": [{ "id": "…", "intro": "…", "options": [{ "value": "…", "plainLabel": "…", "hint": "…", "level": 5 }] }],
+  "sections": [{ "id": "…", "intro": "…", "reactionHigh": "…" | null, "reactionLow": "…" | null }]
 }`;
 
 function escapeXml(s: string): string {
@@ -162,6 +169,21 @@ export function buildCompileUserMessage(schema: SmartFormSchema, cursor: number,
     );
   } else {
     parts.push('Não há scaleGroups a explicar neste lote: responda "scaleGroups": [].');
+  }
+  if (cursor === 0 && schema.sections.length > 0) {
+    // The guide's lines are written once, from a sample of each block's questions.
+    parts.push(
+      `sections a acompanhar: ${dado(
+        schema.sections.map((s) => ({
+          id: s.id,
+          title: s.title,
+          hasScale: s.fields.some((f) => Boolean(f.scaleGroupId)),
+          sample: s.fields.slice(0, 4).map((f) => f.originalLabel || f.label),
+        })),
+      )}`,
+    );
+  } else {
+    parts.push('Não há sections a acompanhar neste lote: responda "sections": [].');
   }
   return parts.join('\n\n');
 }
@@ -193,10 +215,19 @@ const compiledGroupSchema = z.object({
   options: z.array(z.unknown()).default([]),
 });
 
+const guideLine = z.string().trim().min(1).max(240).nullable().optional().catch(null);
+const compiledSectionSchema = z.object({
+  id: z.string().min(1).max(120),
+  intro: guideLine,
+  reactionHigh: guideLine,
+  reactionLow: guideLine,
+});
+
 const compileResponseSchema = z.object({
   knownInstrument: z.enum(KNOWN_INSTRUMENT_IDS).nullable().optional(),
   fields: z.array(z.unknown()).default([]),
   scaleGroups: z.array(z.unknown()).default([]),
+  sections: z.array(z.unknown()).default([]),
 });
 
 /**
@@ -210,6 +241,7 @@ export function applyCompileChunk(schema: SmartFormSchema, raw: unknown, chunkSi
 
   const updates = new Map<string, z.infer<typeof compiledFieldSchema>>();
   const groupUpdates = new Map<string, z.infer<typeof compiledGroupSchema>>();
+  const sectionGuides = new Map<string, z.infer<typeof compiledSectionSchema>>();
   let knownInstrument = schema.knownInstrument ?? null;
 
   if (parsed.success) {
@@ -221,11 +253,16 @@ export function applyCompileChunk(schema: SmartFormSchema, raw: unknown, chunkSi
       const r = compiledGroupSchema.safeParse(g);
       if (r.success) groupUpdates.set(r.data.id, r.data);
     }
+    for (const s of parsed.data.sections) {
+      const r = compiledSectionSchema.safeParse(s);
+      if (r.success) sectionGuides.set(r.data.id, r.data);
+    }
     if (parsed.data.knownInstrument) knownInstrument = parsed.data.knownInstrument;
   }
 
   const sections = schema.sections.map((sec) => ({
     ...sec,
+    ...(sectionGuides.has(sec.id) ? { guide: toGuide(sectionGuides.get(sec.id)!) } : {}),
     fields: sec.fields.map((field) => {
       const u = updates.get(field.id);
       if (!u) return field;
@@ -270,6 +307,11 @@ export function applyCompileChunk(schema: SmartFormSchema, raw: unknown, chunkSi
     knownInstrument,
     compile: { ...compile, cursor, status: cursor >= compile.total ? 'done' : 'pending' },
   };
+}
+
+function toGuide(g: z.infer<typeof compiledSectionSchema>) {
+  const guide = { intro: g.intro ?? null, reactionHigh: g.reactionHigh ?? null, reactionLow: g.reactionLow ?? null };
+  return guide.intro || guide.reactionHigh || guide.reactionLow ? guide : null;
 }
 
 export function isCompilePending(schema: SmartFormSchema | null | undefined): boolean {

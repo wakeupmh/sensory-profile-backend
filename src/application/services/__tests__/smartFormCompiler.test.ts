@@ -65,7 +65,7 @@ describe('assignScaleGroups', () => {
 describe('startCompile + applyCompileChunk', () => {
   it('starts pending with total = number of fields', () => {
     const s = startCompile(makeSchema());
-    expect(s.compile).toEqual({ status: 'pending', cursor: 0, total: 7, version: 1 });
+    expect(s.compile).toEqual({ status: 'pending', cursor: 0, total: 7, version: 2 });
   });
 
   it('only sends scale groups on the first chunk', () => {
@@ -128,6 +128,39 @@ describe('startCompile + applyCompileChunk', () => {
     expect(next.knownInstrument).toBe('mchat-r');
     expect(fields.find((f) => f.id === 'a1')?.instrumentRef).toEqual({ instrumentId: 'mchat-r', itemNumber: 3 });
     expect(fields.find((f) => f.id === 'a2')?.instrumentRef).toBeNull();
+  });
+});
+
+describe('section guide lines', () => {
+  it('asks for them once, with a sample of each block', () => {
+    const s = startCompile(makeSchema());
+    const first = buildCompileUserMessage(s, 0, 4);
+    expect(first).toContain('sections a acompanhar');
+    expect(first).toContain('Processamento auditivo');
+    expect(buildCompileUserMessage(s, 4, 4)).toContain('responda "sections": []');
+  });
+
+  it('stores valid lines per section and ignores unknown ids or bad values', () => {
+    const s = startCompile(makeSchema());
+    const next = applyCompileChunk(
+      s,
+      {
+        fields: [],
+        sections: [
+          { id: 'sec_aud', intro: 'Agora algumas perguntas sobre sons.', reactionHigh: 'Pelo que você contou, sons aparecem muito para {crianca}.', reactionLow: 42 },
+          { id: 'sec_dados', intro: null, reactionHigh: null, reactionLow: null },
+          { id: 'nao_existe', intro: 'x' },
+        ],
+      },
+      4,
+    );
+    const aud = next.sections.find((sec) => sec.id === 'sec_aud')!;
+    expect(aud.guide).toEqual({
+      intro: 'Agora algumas perguntas sobre sons.',
+      reactionHigh: 'Pelo que você contou, sons aparecem muito para {crianca}.',
+      reactionLow: null,
+    });
+    expect(next.sections.find((sec) => sec.id === 'sec_dados')!.guide).toBeNull();
   });
 });
 
