@@ -11,6 +11,9 @@ export type GoalDomain =
 
 export type GoalStatus = 'active' | 'achieved' | 'paused' | 'discontinued';
 
+/** How progress is followed: numbers (baseline → target) or level of support (0 full help … 4 on their own). */
+export type GoalMeasure = 'number' | 'support';
+
 export interface GoalProps {
   id: string;
   userId: string;
@@ -24,6 +27,7 @@ export interface GoalProps {
   baselineValue: number | null;
   targetValue: number | null;
   unit: string | null;
+  measure: GoalMeasure;
   status: GoalStatus;
   targetDate: string | null;
   sourceEducationPlanId: string | null;

@@ -1,5 +1,5 @@
 import pool from '../database/connection';
-import { Goal, GoalProps, GoalDomain, GoalStatus } from '../../domain/entities/Goal';
+import { Goal, GoalProps, GoalDomain, GoalMeasure, GoalStatus } from '../../domain/entities/Goal';
 import {
   GoalRepository,
   GoalCreateInput,
@@ -22,6 +22,7 @@ const TABLE = defineTable({
     baselineValue: col.nullable('baseline_value', read.numberOrNull),
     targetValue: col.nullable('target_value', read.numberOrNull),
     unit: col.required('unit', read.textOrNull),
+    measure: col.required('measure', read.raw<GoalMeasure>(), { insertDefault: 'number' }),
     status: col.required('status', read.raw<GoalStatus>(), { insertDefault: 'active' }),
     targetDate: col.nullable('target_date', read.rawOrNull<string>()),
     // A meta pode nascer de um plano educacional, mas não muda de origem

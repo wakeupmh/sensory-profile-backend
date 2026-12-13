@@ -1,4 +1,4 @@
-import { Goal, GoalDomain, GoalStatus } from '../../domain/entities/Goal';
+import { Goal, GoalDomain, GoalMeasure, GoalStatus } from '../../domain/entities/Goal';
 import {
   GoalRepository,
   GoalCreateInput,
@@ -16,6 +16,7 @@ export interface CreateGoalPayload {
   baselineValue?: number | null;
   targetValue?: number | null;
   unit?: string | null;
+  measure?: GoalMeasure;
   status?: GoalStatus;
   targetDate?: string | null;
   sourceEducationPlanId?: string | null;

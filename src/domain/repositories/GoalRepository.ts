@@ -1,4 +1,4 @@
-import { Goal, GoalDomain, GoalStatus } from '../entities/Goal';
+import { Goal, GoalDomain, GoalStatus, GoalMeasure } from '../entities/Goal';
 
 export interface GoalCreateInput {
   id: string;
@@ -13,6 +13,7 @@ export interface GoalCreateInput {
   baselineValue?: number | null;
   targetValue?: number | null;
   unit?: string | null;
+  measure?: GoalMeasure;
   status?: GoalStatus;
   targetDate?: string | null;
   sourceEducationPlanId?: string | null;
@@ -27,6 +28,7 @@ export interface GoalUpdateInput {
   baselineValue?: number | null;
   targetValue?: number | null;
   unit?: string | null;
+  measure?: GoalMeasure;
   status?: GoalStatus;
   targetDate?: string | null;
   notes?: string | null;
