@@ -321,4 +321,37 @@ export class SharedChildDataService {
       })),
     };
   }
+
+  /** Goals with their progress entries (newest first), camelCased for the shared goal view. */
+  async getGoals(childId: string) {
+    const goals = await this.pool.query(
+      `SELECT id, domain, title, description, measure, status, unit
+       FROM goals WHERE child_id = $1 ORDER BY created_at DESC`,
+      [childId],
+    );
+    if (goals.rows.length === 0) return [];
+    const entries = await this.pool.query(
+      `SELECT id, goal_id, recorded_at, value, notes
+       FROM goal_progress_entries
+       WHERE goal_id = ANY($1::uuid[])
+       ORDER BY recorded_at DESC`,
+      [goals.rows.map((g) => g.id)],
+    );
+    const byGoal = new Map<string, { id: string; recordedAt: Date; value: number | null; notes: string | null }[]>();
+    for (const e of entries.rows) {
+      const list = byGoal.get(e.goal_id) ?? [];
+      list.push({ id: e.id, recordedAt: e.recorded_at, value: e.value == null ? null : Number(e.value), notes: e.notes });
+      byGoal.set(e.goal_id, list);
+    }
+    return goals.rows.map((g) => ({
+      id: g.id as string,
+      domain: g.domain as string,
+      title: g.title as string,
+      description: (g.description as string | null) ?? null,
+      measure: g.measure as string,
+      status: g.status as string,
+      unit: (g.unit as string | null) ?? null,
+      progress: byGoal.get(g.id) ?? [],
+    }));
+  }
 }

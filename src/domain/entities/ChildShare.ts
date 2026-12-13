@@ -1,6 +1,6 @@
 import { Entity } from './Entity';
 
-export const CHILD_SHARE_SCOPES = ['assessments', 'daily_logs', 'therapy', 'medical', 'development'] as const;
+export const CHILD_SHARE_SCOPES = ['assessments', 'daily_logs', 'therapy', 'medical', 'development', 'goals'] as const;
 export type ChildShareScope = (typeof CHILD_SHARE_SCOPES)[number];
 
 export type ProfessionalAccessStatus = 'pending' | 'accepted';

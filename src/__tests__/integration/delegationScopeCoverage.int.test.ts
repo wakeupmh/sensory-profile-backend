@@ -53,6 +53,9 @@ for (const file of repositoryFiles()) {
 const REPOS_AUTHORIZED_BY_ANOTHER_COLUMN = new Set([
   'PgCaregiverShareRepository.ts',
   'PgProfessionalNoteRepository.ts',
+  // Lê `goals` por (id, child_id) só DEPOIS de GoalCommentService conferir a
+  // concessão `goals` em child_shares; o resto é chaveado por goal_id + autor.
+  'PgGoalCommentRepository.ts',
 ]);
 
 /**

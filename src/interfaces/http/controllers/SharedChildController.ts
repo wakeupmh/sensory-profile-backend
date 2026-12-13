@@ -186,4 +186,16 @@ export class SharedChildController {
     await this.logRead(userId, childId, profIds, 'child_appointment_prep');
     jsonResponse(res, data);
   });
+
+  getGoals = asyncHandler(async (req: Request, res: Response) => {
+    const { childId } = req.params;
+    assertValidId(childId, 'child ID');
+    const userId = requireUserId(req);
+    const profIds = await this.myProfessionalIds(userId);
+    await this.assertScope(childId, profIds, 'goals');
+    logger.info(`[sharedChild.goals] childId=${childId} reader=${userId}`);
+    const data = await this.dataService.getGoals(childId);
+    await this.logRead(userId, childId, profIds, 'child_goals');
+    jsonResponse(res, data, 200, { count: data.length });
+  });
 }
