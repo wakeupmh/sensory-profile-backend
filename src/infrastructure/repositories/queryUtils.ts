@@ -11,6 +11,7 @@ import { currentScope } from '../database/requestScope';
 export const CHILD_SCOPED_TABLES = new Set([
   'access_logs',
   'ai_summaries',
+  'appointment_questions',
   'caregiver_shares',
   'child_shares',
   'communication_logs',

@@ -12,6 +12,15 @@ import logger from '../../../infrastructure/utils/logger';
 import { assertValidId, requireUserId } from './controllerUtils';
 import { jsonResponse } from '../utils/response';
 
+/**
+ * The app's offline outbox sends an `Idempotency-Key` with each log; a resend
+ * with the same key returns the stored log. Malformed keys are ignored.
+ */
+export function idempotencyKey(req: Request): string | undefined {
+  const raw = req.get('idempotency-key')?.trim();
+  return raw && /^[\w.:-]{8,128}$/.test(raw) ? raw : undefined;
+}
+
 export class DailyLogController {
   constructor(
     private readonly service: DailyLogService,
@@ -68,7 +77,7 @@ export class DailyLogController {
     logger.info(`[dailyLog.create] userId=${userId}`);
 
     const log = await this.service.create(
-      { ...parsed, occurredAt: new Date(parsed.occurredAt) },
+      { ...parsed, occurredAt: new Date(parsed.occurredAt), clientRequestId: idempotencyKey(req) },
       userId,
     );
 

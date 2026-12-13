@@ -19,6 +19,9 @@ const INTENTIONALLY_EXCLUDED = new Set([
   // Legacy share-grant metadata tables (token-bearing; not clinical/child content)
   'anamnese_shares',
   'assessment_shares',
+  // A professional's "last visited" marker on their dashboard: their own
+  // bookkeeping about when they looked, not the family's data.
+  'professional_child_views',
 ]);
 
 function extractTablesFromMigrations(): string[] {

@@ -9,6 +9,8 @@ export interface DailyLogCreateInput {
   logType: LogType;
   occurredAt: Date;
   data: LogData;
+  /** Idempotency-Key do cliente: reenvio com a mesma chave devolve a linha existente. */
+  clientRequestId?: string;
   notes?: string | null;
 }
 

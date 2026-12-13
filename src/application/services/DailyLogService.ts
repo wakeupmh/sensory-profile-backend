@@ -8,6 +8,8 @@ export interface CreateLogPayload {
   occurredAt: Date;
   data: LogData;
   notes?: string | null;
+  /** Idempotency-Key header; never part of the JSON body. */
+  clientRequestId?: string;
 }
 
 export interface UpdateLogPayload {

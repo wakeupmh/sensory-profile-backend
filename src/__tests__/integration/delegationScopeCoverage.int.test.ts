@@ -53,6 +53,9 @@ for (const file of repositoryFiles()) {
 const REPOS_AUTHORIZED_BY_ANOTHER_COLUMN = new Set([
   'PgCaregiverShareRepository.ts',
   'PgProfessionalNoteRepository.ts',
+  // Lê `goals` por (id, child_id) só DEPOIS de GoalCommentService conferir a
+  // concessão `goals` em child_shares; o resto é chaveado por goal_id + autor.
+  'PgGoalCommentRepository.ts',
 ]);
 
 /**
@@ -83,6 +86,12 @@ const TABLES_INTENTIONALLY_NOT_CHILD_SCOPED = new Map([
     // uma coluna que não existe — SQL inválido — e, se existisse, deixaria
     // quem está numa equipe enxergar as concessões das outras.
     'ACL do care team: autorizada por granted_by_user_id/member_user_id, sem coluna user_id',
+  ],
+  [
+    'professional_child_views',
+    // Marca de "última visita" do profissional no painel de pacientes: é do
+    // profissional (viewer_user_id), não dado da criança, e não tem user_id.
+    'última visita do profissional: chaveada por viewer_user_id, sem coluna user_id',
   ],
 ]);
 

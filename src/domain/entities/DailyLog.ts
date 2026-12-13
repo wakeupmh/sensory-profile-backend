@@ -27,6 +27,8 @@ export interface DailyLogProps {
   occurredAt: Date;
   data: LogData;
   notes: string | null;
+  /** Idempotency-Key the app sent when creating it (offline resends). */
+  clientRequestId: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
