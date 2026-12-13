@@ -10,6 +10,8 @@ import { DataExportService } from '../../../application/services/DataExportServi
 import { PgChildRepository } from '../../../infrastructure/repositories/PgChildRepository';
 import { S3StorageService } from '../../../infrastructure/storage/S3StorageService';
 import pool from '../../../infrastructure/database/connection';
+import { registerPatternRoutes } from './patternRoutes';
+import { PatternService } from '../../../application/services/PatternService';
 
 import { ChildShareController } from '../controllers/ChildShareController';
 import { ChildShareService } from '../../../application/services/ChildShareService';
@@ -67,6 +69,7 @@ router.get('/', controller.list.bind(controller));
 router.post('/', controller.create.bind(controller));
 router.get('/:childId/profile', controller.getProfile.bind(controller));
 router.get('/:childId/timeline', controller.getTimeline.bind(controller));
+registerPatternRoutes(router, new PatternService(pool));
 router.get(
   '/:childId/export',
   accountExportLimiter,

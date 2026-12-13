@@ -71,3 +71,9 @@ export const behaviorInsightsQuerySchema = z.object({
   days: z.coerce.number().int().positive().max(365).default(30),
 });
 
+
+export const patternsQuerySchema = z.object({
+  days: z.coerce.number().int().min(14).max(180).default(60),
+  // Convenção de `Date#getTimezoneOffset()` (minutos; Brasil = 180).
+  tzOffset: z.coerce.number().int().min(-840).max(840).default(0),
+});
