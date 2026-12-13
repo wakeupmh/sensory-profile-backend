@@ -23,6 +23,8 @@ const router = Router();
 router.use(authMiddleware);
 
 router.get('/', controller.listSharedChildren.bind(controller));
+router.get('/dashboard', controller.getDashboard.bind(controller));
+router.post('/:childId/seen', controller.markSeen.bind(controller));
 router.get('/:childId/assessments', controller.getAssessments.bind(controller));
 router.get('/:childId/daily-logs', controller.getDailyLogs.bind(controller));
 router.get('/:childId/therapy', controller.getTherapy.bind(controller));

@@ -9,6 +9,7 @@ import { NotFoundError } from '../../../infrastructure/utils/errors/CustomErrors
 import { asyncHandler } from '../../../infrastructure/utils/errors/ErrorHandler';
 import { assertValidId, requireUserId } from './controllerUtils';
 import { jsonResponse } from '../utils/response';
+import { buildDashboard } from '../../../domain/services/professionalDashboard';
 import logger from '../../../infrastructure/utils/logger';
 
 /**
@@ -69,6 +70,30 @@ export class SharedChildController {
       .filter((x): x is NonNullable<typeof x> => x !== null);
 
     jsonResponse(res, data, 200, { count: data.length });
+  });
+
+  /** Multi-patient dashboard: one batched query for every actively shared child. */
+  getDashboard = asyncHandler(async (req: Request, res: Response) => {
+    const userId = requireUserId(req);
+    const profIds = await this.myProfessionalIds(userId);
+    if (profIds.length === 0) {
+      jsonResponse(res, [], 200, { count: 0 });
+      return;
+    }
+    const data = buildDashboard(await this.dataService.getDashboard(profIds, userId));
+    jsonResponse(res, data, 200, { count: data.length });
+  });
+
+  /** Records that the professional opened this child (any active share suffices). */
+  markSeen = asyncHandler(async (req: Request, res: Response) => {
+    const { childId } = req.params;
+    assertValidId(childId, 'child ID');
+    const userId = requireUserId(req);
+    const profIds = await this.myProfessionalIds(userId);
+    const ok = await this.childShareRepo.hasAnyAccess(childId, profIds);
+    if (!ok) throw new NotFoundError('Criança', childId);
+    await this.dataService.markViewed(userId, childId);
+    res.status(204).end();
   });
 
   getAssessments = asyncHandler(async (req: Request, res: Response) => {
