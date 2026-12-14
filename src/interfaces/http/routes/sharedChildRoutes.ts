@@ -10,6 +10,7 @@ import { childShareRepository, professionalNoteService, accessLogService } from 
 import { appointmentPrepService } from './appointmentPrepDeps';
 import { goalCommentController } from './goalRoutes';
 import { ProfessionalNoteController } from '../controllers/ProfessionalNoteController';
+import { aboutMeController } from './aboutRoutes';
 
 const dataService = new SharedChildDataService(pool);
 const controller = new SharedChildController(professionalService, childShareRepository, dataService, accessLogService, appointmentPrepService);
@@ -33,6 +34,20 @@ router.get('/:childId/medical', controller.getMedical.bind(controller));
 router.get('/:childId/appointments/:appointmentId/prep', controller.getAppointmentPrep.bind(controller));
 router.get('/:childId/development', controller.getDevelopment.bind(controller));
 router.get('/:childId/goals', controller.getGoals.bind(controller));
+
+// "Quem eu sou": qualquer compartilhamento ativo da criança basta (é feita para circular).
+router.get(
+  '/:childId/about',
+  aboutMeController.sharedView({
+    myProfessionalIds: async (userId) =>
+      (await professionalService.listMyProfessionalIdentities(userId)).map((p) => p.id),
+    hasAnyAccess: (childId, profIds) => childShareRepository.hasAnyAccess(childId, profIds),
+    logRead: async (userId, childId, profIds) => {
+      const professionalId = await childShareRepository.resolveAccessProfessionalId(childId, profIds);
+      await accessLogService.record({ actorUserId: userId, professionalId, childId, resourceType: 'child_about', action: 'read' });
+    },
+  }),
+);
 
 // Two-way goal notes: the professional writes their OWN comments, never the goal.
 const goalComments = goalCommentController.shared;

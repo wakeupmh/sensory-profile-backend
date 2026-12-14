@@ -12,6 +12,8 @@ import { S3StorageService } from '../../../infrastructure/storage/S3StorageServi
 import pool from '../../../infrastructure/database/connection';
 import { registerPatternRoutes } from './patternRoutes';
 import { PatternService } from '../../../application/services/PatternService';
+import { registerMomentsRoutes } from './momentsRoutes';
+import { MomentsService } from '../../../application/services/MomentsService';
 
 import { ChildShareController } from '../controllers/ChildShareController';
 import { ChildShareService } from '../../../application/services/ChildShareService';
@@ -70,6 +72,7 @@ router.post('/', controller.create.bind(controller));
 router.get('/:childId/profile', controller.getProfile.bind(controller));
 router.get('/:childId/timeline', controller.getTimeline.bind(controller));
 registerPatternRoutes(router, new PatternService(pool));
+registerMomentsRoutes(router, new MomentsService(pool));
 router.get(
   '/:childId/export',
   accountExportLimiter,

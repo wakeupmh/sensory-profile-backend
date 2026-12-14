@@ -98,6 +98,10 @@ export const CHILD_LINKED_QUERIES = {
   accessLogs: `SELECT * FROM access_logs WHERE actor_user_id = $1 AND child_id = $2 ORDER BY created_at`,
   reminders: `SELECT * FROM reminders WHERE user_id = $1 AND child_id = $2 ORDER BY due_at`,
   // Omit raw bearer `token` from exported report_shares rows (S7)
+  aboutPage: `SELECT * FROM child_about_pages WHERE user_id = $1 AND child_id = $2`,
+  // Sem o `token` bruto, como em reportShares.
+  aboutShares: `SELECT id, user_id, child_id, expires_at, created_at
+     FROM about_shares WHERE user_id = $1 AND child_id = $2 ORDER BY created_at`,
   reportShares: `SELECT id, user_id, child_id, period_days, expires_at, created_at
      FROM report_shares WHERE user_id = $1 AND child_id = $2 ORDER BY created_at`,
   childShares: `SELECT * FROM child_shares WHERE granted_by_user_id = $1 AND child_id = $2 ORDER BY created_at`,
@@ -129,6 +133,8 @@ export const ACCOUNT_LEVEL_QUERIES = {
   examiners: `SELECT * FROM examiners WHERE user_id = $1`,
   caregivers: `SELECT * FROM caregivers WHERE user_id = $1`,
   pushSubscriptions: `SELECT * FROM push_subscriptions WHERE user_id = $1 ORDER BY created_at`,
+  // Check-ins do próprio cuidador: privados, mas são dados do titular.
+  caregiverCheckins: `SELECT id, level, note, created_at FROM caregiver_checkins WHERE user_id = $1 ORDER BY created_at`,
   // Ditados avulsos ainda não expirados. As chaves de S3 ficam de fora pelo
   // mesmo motivo do relato do dia: referência interna, não conteúdo do titular.
   voiceNotes: `SELECT id, status, transcript, error, created_at, updated_at

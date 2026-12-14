@@ -31,10 +31,12 @@ import documentRoutes from './interfaces/http/routes/documentRoutes';
 import reminderRoutes from './interfaces/http/routes/reminderRoutes';
 import goalRoutes from './interfaces/http/routes/goalRoutes';
 import learningRoutes from './interfaces/http/routes/learningRoutes';
+import aboutRoutes from './interfaces/http/routes/aboutRoutes';
 import smartFormTemplateRoutes from './interfaces/http/routes/smartFormTemplateRoutes';
 import smartFormRoutes from './interfaces/http/routes/smartFormRoutes';
 import notificationPreferencesRoutes from './interfaces/http/routes/notificationPreferencesRoutes';
 import pushSubscriptionRoutes from './interfaces/http/routes/pushSubscriptionRoutes';
+import caregiverCheckInRoutes from './interfaces/http/routes/caregiverCheckInRoutes';
 import reminderDigestRoutes from './interfaces/http/routes/reminderDigestRoutes';
 import retentionCleanupRoutes from './interfaces/http/routes/retentionCleanupRoutes';
 import searchRoutes from './interfaces/http/routes/searchRoutes';
@@ -158,6 +160,7 @@ export function createApp(dbPool: Pool = pool): express.Express {
   app.use('/api/reminders', reminderRoutes);
   app.use('/api/goals', goalRoutes);
   app.use('/api/learnings', learningRoutes);
+  app.use('/api/about', aboutRoutes);
   app.use('/api/smart-forms/templates', smartFormTemplateRoutes);
   app.use('/api/smart-forms', smartFormRoutes);
   app.use('/api/notifications/preferences', notificationPreferencesRoutes);
@@ -165,6 +168,7 @@ export function createApp(dbPool: Pool = pool): express.Express {
   app.use('/api/system/reminder-digest', reminderDigestRoutes);
   app.use('/api/system/retention-cleanup', retentionCleanupRoutes);
   app.use('/api/search', searchRoutes);
+  app.use('/api/me/checkins', caregiverCheckInRoutes);
 
   // 404 handler for undefined routes
   app.use(notFoundHandler);

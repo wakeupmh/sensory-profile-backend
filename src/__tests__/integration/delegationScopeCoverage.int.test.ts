@@ -95,6 +95,22 @@ const TABLES_INTENTIONALLY_NOT_CHILD_SCOPED = new Map([
   ],
 ]);
 
+/**
+ * Tabelas por usuário que de propósito NÃO são child-scoped, com o motivo.
+ * Não têm `child_id`, então o teste de cobertura não as pegaria; a lista
+ * existe para a decisão ficar escrita e para a guarda abaixo provar que elas
+ * nunca entram no escopo da criança.
+ */
+const USER_PRIVATE_TABLES = new Map([
+  [
+    'caregiver_checkins',
+    // "E você, como está hoje?": como o PRÓPRIO cuidador está. Não é dado da
+    // criança e é privado: nem profissional, nem cuidador delegado, nem
+    // relatório ou compartilhamento lê. Chaveado só por user_id do chamador.
+    'check-in privado do cuidador: chaveado pelo próprio user_id, nunca por criança',
+  ],
+]);
+
 describe('cobertura do escopo de delegação', () => {
   test('every table with a child_id column is declared child-scoped', async () => {
     const { rows } = await pool.query<{ table_name: string }>(
@@ -108,6 +124,18 @@ describe('cobertura do escopo de delegação', () => {
     // Uma tabela nova com child_id precisa de uma decisão consciente: ou entra
     // na lista, ou fica de fora com um motivo. O silêncio é o que vaza.
     expect(missing).toEqual([]);
+  });
+
+  test('tabelas privadas do usuário não têm child_id nem entram no escopo da criança', async () => {
+    const { rows } = await pool.query<{ table_name: string }>(
+      `SELECT table_name FROM information_schema.columns
+        WHERE table_schema = 'public' AND column_name = 'child_id'`,
+    );
+    const withChild = new Set(rows.map((r) => r.table_name));
+    for (const table of USER_PRIVATE_TABLES.keys()) {
+      expect(withChild.has(table)).toBe(false);
+      expect(CHILD_SCOPED_TABLES.has(table)).toBe(false);
+    }
   });
 
   test('no table is declared child-scoped that does not actually have the column', async () => {
