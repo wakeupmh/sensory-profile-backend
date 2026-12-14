@@ -57,6 +57,7 @@ const ERASED_DIRECTLY = new Set([
   'caregiver_shares.caregiver_user_id',
   'push_subscriptions.user_id',
   'caregiver_checkins.user_id',
+  'moment_seen.user_id',
   'therapists.user_id',
   'examiners.user_id',
   'caregivers.user_id',

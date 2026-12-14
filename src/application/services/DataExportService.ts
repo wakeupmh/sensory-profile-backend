@@ -107,6 +107,8 @@ export const CHILD_LINKED_QUERIES = {
   childShares: `SELECT * FROM child_shares WHERE granted_by_user_id = $1 AND child_id = $2 ORDER BY created_at`,
   careTeamMembers: `SELECT id, child_id, member_user_id, member_name, role, granted_by_user_id, invitation_expires_at, accepted_at, revoked_at, created_at, updated_at
      FROM care_team_members WHERE granted_by_user_id = $1 AND child_id = $2 ORDER BY created_at`,
+  // "Já vi" das pequenas vitórias deste visualizador nesta criança.
+  momentSeen: `SELECT child_id, moment_key, seen_at FROM moment_seen WHERE user_id = $1 AND child_id = $2 ORDER BY seen_at`,
 } as const;
 
 /** Tabelas do usuário que não pendem de nenhuma criança. Todas usam `[userId]`. */

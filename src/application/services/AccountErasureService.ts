@@ -52,6 +52,8 @@ const ACCOUNT_SCOPED_DELETES = [
   `DELETE FROM push_subscriptions WHERE user_id = $1`,
   // "E você, como está hoje?": o check-in privado do próprio cuidador.
   `DELETE FROM caregiver_checkins WHERE user_id = $1`,
+  // "Já vi" dos momentos: é do visualizador, não da criança.
+  `DELETE FROM moment_seen WHERE user_id = $1`,
   // Contatos cadastrados pelo usuário: guardam nome/telefone/e-mail de
   // pessoas reais e não têm child_id, então nenhum cascade os alcança.
   `DELETE FROM therapists WHERE user_id = $1`,
