@@ -5,6 +5,23 @@ import {
   GoalCommentRepository,
   GoalRef,
 } from '../../domain/repositories/GoalCommentRepository';
+import { col, ColumnsFor, defineTable, read } from './defineTable';
+
+interface GoalCommentThankProps {
+  commentId: string;
+  userId: string;
+  createdAt: Date;
+}
+
+/** `goal_comment_thanks`: quem agradeceu qual nota. Nunca lido de volta por nome. */
+const THANKS = defineTable({
+  table: 'goal_comment_thanks',
+  columns: {
+    commentId: col.immutable('comment_id', read.text),
+    userId: col.immutable('user_id', read.text),
+    createdAt: col.createdAt(),
+  } satisfies ColumnsFor<GoalCommentThankProps>,
+});
 
 function toComment(row: Record<string, unknown>): GoalComment {
   return new GoalComment({
@@ -74,6 +91,43 @@ export class PgGoalCommentRepository implements GoalCommentRepository {
       [id, goalId, authorUserId],
     );
     return (result.rowCount ?? 0) > 0;
+  }
+
+  async thanksSummary(goalId: string, viewerUserId: string): Promise<Map<string, { count: number; mine: boolean }>> {
+    // Só contagem e um booleano: quem agradeceu não sai desta consulta.
+    const result = await pool.query(
+      `SELECT t.comment_id, COUNT(*)::int AS count, BOOL_OR(t.user_id = $2) AS mine
+         FROM goal_comment_thanks t JOIN goal_comments c ON c.id = t.comment_id
+        WHERE c.goal_id = $1
+        GROUP BY t.comment_id`,
+      [goalId, viewerUserId],
+    );
+    return new Map(
+      result.rows.map((r) => [String(r.comment_id), { count: Number(r.count), mine: Boolean(r.mine) }] as const),
+    );
+  }
+
+  async findComment(commentId: string, goalId: string): Promise<{ id: string; authorUserId: string } | null> {
+    const result = await pool.query(
+      `SELECT id, author_user_id FROM goal_comments WHERE goal_id = $2 AND id = $1`,
+      [commentId, goalId],
+    );
+    if (result.rows.length === 0) return null;
+    return { id: result.rows[0].id as string, authorUserId: result.rows[0].author_user_id as string };
+  }
+
+  async addThank(commentId: string, userId: string): Promise<void> {
+    const { sql, params } = THANKS.insert({ commentId, userId });
+    try {
+      await pool.query(sql, params);
+    } catch (err) {
+      // Já agradecido: a chave primária segura o duplicado; o resultado é o mesmo.
+      if ((err as { code?: string }).code !== '23505') throw err;
+    }
+  }
+
+  async removeThank(commentId: string, userId: string): Promise<void> {
+    await pool.query(`DELETE FROM goal_comment_thanks WHERE comment_id = $1 AND user_id = $2`, [commentId, userId]);
   }
 
   async progressEntryBelongsToGoal(entryId: string, goalId: string): Promise<boolean> {

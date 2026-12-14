@@ -133,6 +133,8 @@ export const ACCOUNT_LEVEL_QUERIES = {
   examiners: `SELECT * FROM examiners WHERE user_id = $1`,
   caregivers: `SELECT * FROM caregivers WHERE user_id = $1`,
   pushSubscriptions: `SELECT * FROM push_subscriptions WHERE user_id = $1 ORDER BY created_at`,
+  // "Obrigado" que o titular deu a notas de metas (sem o autor da nota: só o id e a data).
+  goalCommentThanks: `SELECT comment_id, created_at FROM goal_comment_thanks WHERE user_id = $1 ORDER BY created_at`,
   // Check-ins do próprio cuidador: privados, mas são dados do titular.
   caregiverCheckins: `SELECT id, level, note, created_at FROM caregiver_checkins WHERE user_id = $1 ORDER BY created_at`,
   // Ditados avulsos ainda não expirados. As chaves de S3 ficam de fora pelo

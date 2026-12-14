@@ -94,8 +94,34 @@ export class GoalCommentService {
 
   async list(goalId: string, access: GoalCommentAccess): Promise<GoalCommentView[]> {
     const resolved = await this.resolve(goalId, access);
-    const comments = await this.repo.listByGoal(resolved.goal.id);
-    return comments.map((c) => toGoalCommentView(c, resolved.actorUserId));
+    const [comments, thanks] = await Promise.all([
+      this.repo.listByGoal(resolved.goal.id),
+      this.repo.thanksSummary(resolved.goal.id, resolved.actorUserId),
+    ]);
+    return comments.map((c) =>
+      toGoalCommentView(c, resolved.actorUserId, thanks.get(c.getId()) ?? { count: 0, mine: false }),
+    );
+  }
+
+  /**
+   * "Obrigado" numa nota de OUTRA pessoa. Mesmo acesso da leitura; a nota tem
+   * que ser da meta. Agradecer a própria nota é recusado.
+   */
+  async thank(goalId: string, commentId: string, access: GoalCommentAccess): Promise<void> {
+    const resolved = await this.resolve(goalId, access);
+    const comment = await this.repo.findComment(commentId, resolved.goal.id);
+    if (!comment) throw new NotFoundError('Comentário', commentId);
+    if (comment.authorUserId === resolved.actorUserId) {
+      throw new ValidationError('Não é possível agradecer o próprio comentário');
+    }
+    await this.repo.addThank(comment.id, resolved.actorUserId);
+  }
+
+  async unthank(goalId: string, commentId: string, access: GoalCommentAccess): Promise<void> {
+    const resolved = await this.resolve(goalId, access);
+    const comment = await this.repo.findComment(commentId, resolved.goal.id);
+    if (!comment) throw new NotFoundError('Comentário', commentId);
+    await this.repo.removeThank(comment.id, resolved.actorUserId);
   }
 
   async create(goalId: string, payload: GoalCommentPayload, access: GoalCommentAccess): Promise<GoalCommentView> {
@@ -122,7 +148,12 @@ export class GoalCommentService {
     const resolved = await this.resolve(goalId, access);
     const updated = await this.repo.updateOwn(commentId, resolved.goal.id, resolved.actorUserId, content);
     if (!updated) throw new NotFoundError('Comentário', commentId);
-    return toGoalCommentView(updated, resolved.actorUserId);
+    return toGoalCommentView(updated, resolved.actorUserId, await this.thanksFor(resolved, updated.getId()));
+  }
+
+  private async thanksFor(resolved: ResolvedAccess, commentId: string) {
+    const summary = await this.repo.thanksSummary(resolved.goal.id, resolved.actorUserId);
+    return summary.get(commentId) ?? { count: 0, mine: false };
   }
 
   async remove(goalId: string, commentId: string, access: GoalCommentAccess): Promise<void> {

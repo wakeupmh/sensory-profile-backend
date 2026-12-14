@@ -48,5 +48,7 @@ router.get('/:goalId/comments', comments.list);
 router.post('/:goalId/comments', comments.create);
 router.patch('/:goalId/comments/:commentId', comments.update);
 router.delete('/:goalId/comments/:commentId', comments.remove);
+router.put('/:goalId/comments/:commentId/thanks', comments.thank);
+router.delete('/:goalId/comments/:commentId/thanks', comments.unthank);
 
 export default router;

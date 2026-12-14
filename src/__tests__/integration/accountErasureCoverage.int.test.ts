@@ -64,6 +64,7 @@ const ERASED_DIRECTLY = new Set([
   'consents.user_id',
   'smart_form_templates.user_id',
   'goal_comments.author_user_id',
+  'goal_comment_thanks.user_id',
   'user_profiles.user_id',
 ]);
 

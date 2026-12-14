@@ -65,6 +65,8 @@ const ACCOUNT_SCOPED_DELETES = [
   `DELETE FROM smart_form_templates WHERE user_id = $1`,
   // Marcas de "última visita" do profissional no painel de pacientes.
   `DELETE FROM professional_child_views WHERE viewer_user_id = $1`,
+  // "Obrigado" que esta pessoa deu a notas de outras pessoas: sai com ela.
+  `DELETE FROM goal_comment_thanks WHERE user_id = $1`,
   // Comentários em metas de QUALQUER criança (inclusive de outras famílias):
   // são palavras desta pessoa, com nome/especialidade fotografados na linha,
   // então saem com ela em vez de só perderem a autoria.
