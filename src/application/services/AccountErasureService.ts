@@ -118,6 +118,7 @@ export const AUTHOR_ATTRIBUTED_TABLES = [
   'learnings',
   'medical_appointments',
   'medications',
+  'medication_doses',
   'reminders',
   'school_communications',
   'smart_form_submissions',

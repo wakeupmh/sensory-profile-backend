@@ -109,4 +109,30 @@ describe('buildHandoffSummary', () => {
     buildHandoffSummary(logs);
     expect(logs[0].occurredAt.toISOString()).toBe('2026-12-14T15:00:00.000Z');
   });
+
+  test('doses dadas entram na linha do tempo, entre os registros, com nome e dose', () => {
+    const { items } = buildHandoffSummary(
+      [
+        { logType: 'mood', occurredAt: at('2026-12-14T08:00:00Z'), data: { level: 4 }, notes: null },
+        { logType: 'mood', occurredAt: at('2026-12-14T12:00:00Z'), data: { level: 3 }, notes: null },
+      ],
+      [
+        { medicationName: 'Risperidona', dosage: '0,5 mg', givenAt: at('2026-12-14T10:00:00Z') },
+        { medicationName: 'Melatonina', dosage: null, givenAt: at('2026-12-14T07:00:00Z') },
+      ],
+    );
+    expect(items.map((i) => i.key)).toEqual([
+      'handoff.item.medication',
+      'handoff.item.mood',
+      'handoff.item.medication',
+      'handoff.item.mood',
+    ]);
+    expect(items[0]).toEqual({
+      kind: 'medication',
+      key: 'handoff.item.medication',
+      params: { name: 'Melatonina' },
+      at: '2026-12-14T07:00:00.000Z',
+    });
+    expect(items[2].params).toEqual({ name: 'Risperidona', dosage: '0,5 mg' });
+  });
 });

@@ -1,6 +1,6 @@
 import pool from '../database/connection';
 import { CareHandoffProps } from '../../domain/entities/CareHandoff';
-import { HandoffLogInput, HandoffSummary } from '../../domain/handoff/handoffSummary';
+import { HandoffDoseInput, HandoffLogInput, HandoffSummary } from '../../domain/handoff/handoffSummary';
 import { col, ColumnsFor, defineTable, read } from './defineTable';
 import { scopedWriteById } from './queryUtils';
 
@@ -38,6 +38,8 @@ export interface NewCareHandoff {
 export interface CareHandoffRepository {
   /** Registros do dono no intervalo [from, to], que o resumo do turno lê. */
   listLogsBetween(ownerId: string, childId: string, from: Date, to: Date): Promise<HandoffLogInput[]>;
+  /** Doses dadas ("Dei agora") no intervalo. */
+  listDosesBetween(ownerId: string, childId: string, from: Date, to: Date): Promise<HandoffDoseInput[]>;
   /** Data do turno mais recente da criança, ou null. */
   lastHandoffAt(childId: string): Promise<Date | null>;
   create(input: NewCareHandoff): Promise<CareHandoffProps>;
@@ -61,6 +63,21 @@ export class PgCareHandoffRepository implements CareHandoffRepository {
       occurredAt: new Date(r.occurred_at),
       data: (r.data ?? {}) as Record<string, unknown>,
       notes: (r.notes as string | null) ?? null,
+    }));
+  }
+
+  async listDosesBetween(ownerId: string, childId: string, from: Date, to: Date): Promise<HandoffDoseInput[]> {
+    const result = await pool.query(
+      `SELECT m.name, m.dosage, d.given_at FROM medication_doses d
+         JOIN medications m ON m.id = d.medication_id
+        WHERE d.user_id = $1 AND d.child_id = $2 AND d.given_at >= $3 AND d.given_at <= $4
+        ORDER BY d.given_at`,
+      [ownerId, childId, from, to],
+    );
+    return result.rows.map((r) => ({
+      medicationName: String(r.name),
+      dosage: (r.dosage as string | null) ?? null,
+      givenAt: new Date(r.given_at),
     }));
   }
 

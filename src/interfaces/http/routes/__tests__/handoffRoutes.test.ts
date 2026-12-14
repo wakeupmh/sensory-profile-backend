@@ -65,6 +65,7 @@ const repo: CareHandoffRepository = {
     lastReads.push('logs');
     return logs;
   },
+  listDosesBetween: async () => [],
   lastHandoffAt: async () => (handoffs[0] ? handoffs[0].createdAt : null),
   create: async (input: NewCareHandoff) => {
     const row: CareHandoffProps = { ...input, createdAt: NOW };

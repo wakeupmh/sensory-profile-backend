@@ -40,11 +40,12 @@ export class CareHandoffService {
     const last = await this.repo.lastHandoffAt(childId);
     const periodStart = handoffPeriodStart(last, now);
     const logs = await this.repo.listLogsBetween(ownerId, childId, periodStart, now);
+    const doses = await this.repo.listDosesBetween(ownerId, childId, periodStart, now);
     return {
       periodStart: periodStart.toISOString(),
       periodEnd: now.toISOString(),
       previousHandoffAt: last ? last.toISOString() : null,
-      summary: buildHandoffSummary(logs),
+      summary: buildHandoffSummary(logs, doses),
     };
   }
 
@@ -57,6 +58,7 @@ export class CareHandoffService {
     const last = await this.repo.lastHandoffAt(childId);
     const periodStart = handoffPeriodStart(last, now);
     const logs = await this.repo.listLogsBetween(ownerId, childId, periodStart, now);
+    const doses = await this.repo.listDosesBetween(ownerId, childId, periodStart, now);
 
     const created = await this.repo.create({
       id: uuidv7(),
@@ -66,7 +68,7 @@ export class CareHandoffService {
       authorName: await this.authorName(childId, ownerId, actorId),
       periodStart,
       periodEnd: now,
-      summary: buildHandoffSummary(logs),
+      summary: buildHandoffSummary(logs, doses),
       note: cleanNote,
     });
     return new CareHandoff(created, actorId).toJSON();

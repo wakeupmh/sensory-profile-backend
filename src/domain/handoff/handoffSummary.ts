@@ -9,7 +9,7 @@
 
 export const HANDOFF_DEFAULT_LOOKBACK_HOURS = 12;
 
-export type HandoffItemKind = 'sleep' | 'meal' | 'mood' | 'behavior' | 'note';
+export type HandoffItemKind = 'sleep' | 'meal' | 'mood' | 'behavior' | 'note' | 'medication';
 
 export type HandoffParamValue = string | number;
 
@@ -30,6 +30,13 @@ export interface HandoffLogInput {
   occurredAt: Date;
   data: Record<string, unknown> | null | undefined;
   notes: string | null;
+}
+
+/** Uma dose dada ("Dei agora") no intervalo. */
+export interface HandoffDoseInput {
+  medicationName: string;
+  dosage: string | null;
+  givenAt: Date;
 }
 
 const MAX_TEXT = 200;
@@ -122,8 +129,18 @@ function itemsFor(log: HandoffLogInput): HandoffItem[] {
   return out;
 }
 
-/** Monta o resumo a partir dos registros do intervalo, em ordem cronológica. */
-export function buildHandoffSummary(logs: HandoffLogInput[]): HandoffSummary {
-  const ordered = [...logs].sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
-  return { items: ordered.flatMap(itemsFor) };
+function doseItem(dose: HandoffDoseInput): HandoffItem {
+  const params: Record<string, HandoffParamValue> = { name: clip(dose.medicationName) };
+  const dosage = str(dose.dosage);
+  if (dosage) params.dosage = dosage;
+  return { kind: 'medication', key: 'handoff.item.medication', params, at: dose.givenAt.toISOString() };
+}
+
+/** Monta o resumo a partir dos registros e das doses do intervalo, em ordem cronológica. */
+export function buildHandoffSummary(logs: HandoffLogInput[], doses: HandoffDoseInput[] = []): HandoffSummary {
+  const timeline = [
+    ...logs.map((log) => ({ t: log.occurredAt.getTime(), items: () => itemsFor(log) })),
+    ...doses.map((dose) => ({ t: dose.givenAt.getTime(), items: () => [doseItem(dose)] })),
+  ].sort((a, b) => a.t - b.t);
+  return { items: timeline.flatMap((entry) => entry.items()) };
 }

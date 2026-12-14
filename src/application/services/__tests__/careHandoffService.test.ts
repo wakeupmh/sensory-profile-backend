@@ -19,6 +19,7 @@ function fakeRepo(seed: CareHandoffProps[] = [], logs: HandoffLogInput[] = []) {
       repo.logsCalls.push([o, c, from, to]);
       return logs;
     }),
+    listDosesBetween: jest.fn(async () => []),
     lastHandoffAt: jest.fn(async () => (rows[0] ? rows[0].createdAt : null)),
     create: jest.fn(async (input: NewCareHandoff) => {
       const row: CareHandoffProps = { ...input, createdAt: NOW };
