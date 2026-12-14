@@ -12,6 +12,10 @@ export interface BehaviorInsights {
   byHour: Array<{ hour: number; count: number }>;
   topAntecedents: Array<{ value: string; count: number }>;
   topBehaviors: Array<{ value: string; count: number }>;
+  /** Média de `data.durationMinutes` nas crises do período que têm duração. */
+  averageDurationMinutes: number | null;
+  /** O que mais ajudou (`data.helped`), sem diferenciar maiúsculas e espaços. */
+  topHelped: Array<{ value: string; count: number }>;
   recentIncidents: Array<{
     id: string;
     occurredAt: string;
@@ -47,6 +51,8 @@ export class BehaviorInsightsService {
       antecedentResult,
       behaviorResult,
       recentResult,
+      durationResult,
+      helpedResult,
     ] = await Promise.all([
       this.pool.query(
         `SELECT COUNT(*)::int AS cnt FROM daily_logs
@@ -102,6 +108,24 @@ export class BehaviorInsightsService {
          ORDER BY occurred_at DESC LIMIT 10`,
         [userId, childId, periodStart],
       ),
+      this.pool.query(
+        `SELECT AVG((data->>'durationMinutes')::numeric) AS avg_duration FROM daily_logs
+         WHERE user_id = $1 AND child_id = $2 AND log_type = 'abc' AND occurred_at >= $3
+           AND jsonb_typeof(data->'durationMinutes') = 'number'`,
+        [userId, childId, periodStart],
+      ),
+      // jsonb_array_elements_text só recebe arrays: qualquer outro formato vira [].
+      this.pool.query(
+        `SELECT MIN(btrim(h)) AS value, COUNT(*)::int AS cnt
+         FROM daily_logs
+         CROSS JOIN LATERAL jsonb_array_elements_text(
+           CASE WHEN jsonb_typeof(data->'helped') = 'array' THEN data->'helped' ELSE '[]'::jsonb END
+         ) AS h
+         WHERE user_id = $1 AND child_id = $2 AND log_type = 'abc' AND occurred_at >= $3
+           AND btrim(h) <> ''
+         GROUP BY lower(btrim(h)) ORDER BY cnt DESC, value ASC LIMIT 5`,
+        [userId, childId, periodStart],
+      ),
     ]);
 
     const totalIncidents = Number(totalResult.rows[0]?.cnt ?? 0);
@@ -125,6 +149,11 @@ export class BehaviorInsightsService {
       byHour: hourResult.rows.map((r) => ({ hour: Number(r.hour), count: Number(r.cnt) })),
       topAntecedents: antecedentResult.rows.map((r) => ({ value: r.value as string, count: Number(r.cnt) })),
       topBehaviors: behaviorResult.rows.map((r) => ({ value: r.value as string, count: Number(r.cnt) })),
+      averageDurationMinutes: (() => {
+        const raw = durationResult.rows[0]?.avg_duration;
+        return raw == null ? null : Math.round(Number(raw));
+      })(),
+      topHelped: helpedResult.rows.map((r) => ({ value: r.value as string, count: Number(r.cnt) })),
       recentIncidents: recentResult.rows.map((r) => {
         const data = (r.data ?? {}) as Record<string, unknown>;
         return {
