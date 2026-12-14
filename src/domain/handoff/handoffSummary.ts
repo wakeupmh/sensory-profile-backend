@@ -44,10 +44,19 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 const names = (v: unknown): string | null =>
   Array.isArray(v) && v.length > 0 ? clip(v.filter((x) => typeof x === 'string').join(', ')) || null : null;
 
-/** Intervalo padrão: últimas 12 horas, ou desde o turno anterior quando existe. */
+/** Um turno anterior mais velho que isso não é "o turno de antes": volta ao padrão. */
+export const HANDOFF_MAX_LOOKBACK_HOURS = 24;
+
+/**
+ * Intervalo: desde o turno anterior, se foi nas últimas 24 horas; senão, as
+ * últimas 12 horas (um turno de semana passada não vira um resumo de semana).
+ */
 export function handoffPeriodStart(lastHandoffAt: Date | null, now: Date): Date {
-  if (lastHandoffAt) return lastHandoffAt;
-  return new Date(now.getTime() - HANDOFF_DEFAULT_LOOKBACK_HOURS * 60 * 60 * 1000);
+  const hours = (h: number) => h * 60 * 60 * 1000;
+  if (lastHandoffAt && now.getTime() - lastHandoffAt.getTime() <= hours(HANDOFF_MAX_LOOKBACK_HOURS)) {
+    return lastHandoffAt;
+  }
+  return new Date(now.getTime() - hours(HANDOFF_DEFAULT_LOOKBACK_HOURS));
 }
 
 function itemsFor(log: HandoffLogInput): HandoffItem[] {

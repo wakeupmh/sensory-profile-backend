@@ -19,6 +19,11 @@ describe('handoffPeriodStart', () => {
     const last = at('2026-12-14T15:30:00Z');
     expect(handoffPeriodStart(last, now)).toBe(last);
   });
+
+  test('turno anterior com mais de 24 horas: volta às últimas 12 horas', () => {
+    const last = at('2026-12-12T09:00:00Z');
+    expect(handoffPeriodStart(last, now).toISOString()).toBe('2026-12-14T06:00:00.000Z');
+  });
 });
 
 describe('buildHandoffSummary', () => {
