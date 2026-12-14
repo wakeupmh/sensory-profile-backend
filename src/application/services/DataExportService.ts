@@ -104,6 +104,10 @@ export const CHILD_LINKED_QUERIES = {
   careHandoffs: `SELECT * FROM care_handoffs WHERE user_id = $1 AND child_id = $2 ORDER BY created_at`,
   // "Dei agora": cada dose dada, com a hora.
   medicationDoses: `SELECT * FROM medication_doses WHERE user_id = $1 AND child_id = $2 ORDER BY given_at`,
+  // "Pedir a outra pessoa": sem o hash do token.
+  smartFormParts: `SELECT id, user_id, child_id, submission_id, author_user_id, recipient_label, questions, answers,
+            answered_at, expires_at, created_at
+     FROM smart_form_parts WHERE user_id = $1 AND child_id = $2 ORDER BY created_at`,
   // Sem o `token` bruto, como em reportShares.
   aboutShares: `SELECT id, user_id, child_id, expires_at, created_at
      FROM about_shares WHERE user_id = $1 AND child_id = $2 ORDER BY created_at`,

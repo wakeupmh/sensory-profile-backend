@@ -34,6 +34,7 @@ import learningRoutes from './interfaces/http/routes/learningRoutes';
 import aboutRoutes from './interfaces/http/routes/aboutRoutes';
 import smartFormTemplateRoutes from './interfaces/http/routes/smartFormTemplateRoutes';
 import smartFormRoutes from './interfaces/http/routes/smartFormRoutes';
+import smartFormPartRoutes from './interfaces/http/routes/smartFormPartRoutes';
 import notificationPreferencesRoutes from './interfaces/http/routes/notificationPreferencesRoutes';
 import pushSubscriptionRoutes from './interfaces/http/routes/pushSubscriptionRoutes';
 import caregiverCheckInRoutes from './interfaces/http/routes/caregiverCheckInRoutes';
@@ -162,6 +163,8 @@ export function createApp(dbPool: Pool = pool): express.Express {
   app.use('/api/learnings', learningRoutes);
   app.use('/api/about', aboutRoutes);
   app.use('/api/smart-forms/templates', smartFormTemplateRoutes);
+  // Before '/api/smart-forms': its domain chain would ask the public link for a session.
+  app.use('/api/smart-forms/parts', smartFormPartRoutes);
   app.use('/api/smart-forms', smartFormRoutes);
   app.use('/api/notifications/preferences', notificationPreferencesRoutes);
   app.use('/api/notifications/push-subscriptions', pushSubscriptionRoutes);

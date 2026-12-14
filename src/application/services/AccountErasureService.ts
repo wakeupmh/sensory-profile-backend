@@ -121,6 +121,7 @@ export const AUTHOR_ATTRIBUTED_TABLES = [
   'medication_doses',
   'reminders',
   'school_communications',
+  'smart_form_parts',
   'smart_form_submissions',
   'therapy_sessions',
 ] as const;

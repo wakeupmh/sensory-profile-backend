@@ -29,6 +29,10 @@ export const VELA_PREFILL_KEYS = [
   'learnings.summary',
   'form.today',
   'assessment.item',
+  /** Copied from the last time a similar form was filled. */
+  'form.previous',
+  /** Answered by someone else through a part link. */
+  'form.helper',
 ] as const;
 export type VelaPrefillKey = (typeof VELA_PREFILL_KEYS)[number];
 
