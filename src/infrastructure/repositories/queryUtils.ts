@@ -34,6 +34,7 @@ export const CHILD_SCOPED_TABLES = new Set([
   'report_shares',
   'school_communications',
   'sensory_assessments',
+  'smart_form_parts',
   'smart_form_submissions',
   'therapy_sessions',
 ]);

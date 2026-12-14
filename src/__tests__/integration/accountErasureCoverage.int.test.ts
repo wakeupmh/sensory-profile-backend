@@ -110,6 +110,7 @@ const ERASED_BY_CASCADE = new Map([
   ['reminders.user_id', 'children'],
   ['report_shares.user_id', 'children'],
   ['school_communications.user_id', 'children'],
+  ['smart_form_parts.user_id', 'children'],
   ['smart_form_submissions.user_id', 'children'],
   ['therapy_sessions.user_id', 'children'],
 ]);
