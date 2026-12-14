@@ -37,6 +37,7 @@ function makeProfile(overrides: Record<string, unknown> = {}): UserProfile {
     userId: 'user-001',
     email: 'user@example.com',
     reminderEmailsEnabled: true,
+    calmUntil: null,
     createdAt: new Date(NOW_ISO),
     updatedAt: new Date(NOW_ISO),
     ...overrides,
@@ -74,6 +75,7 @@ function makeUserProfileRepo(overrides: Partial<UserProfileRepository> = {}): Us
     upsertEmail: jest.fn().mockResolvedValue(undefined),
     findByUserId: jest.fn().mockResolvedValue(null),
     setReminderEmailsEnabled: jest.fn(),
+    updatePreferences: jest.fn(),
     findAllEligibleForReminders: jest.fn().mockResolvedValue([makeProfile()]),
     ...overrides,
   };

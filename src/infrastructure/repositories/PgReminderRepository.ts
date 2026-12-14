@@ -5,6 +5,8 @@ import {
   ReminderCreateInput,
   ReminderUpdateInput,
   ReminderFilters,
+  AssignedReminder,
+  DueRange,
 } from '../../domain/repositories/ReminderRepository';
 import { col, ColumnsFor, defineTable, read } from './defineTable';
 
@@ -23,6 +25,10 @@ const TABLE = defineTable({
     resourceType: col.immutable('resource_type', read.textOrNull),
     resourceId: col.immutable('resource_id', read.textOrNull),
     notes: col.nullable('notes', read.textOrNull),
+    // Responsável pelo lembrete. Validado no service contra as pessoas da
+    // criança; aqui é só coluna. `null` explícito limpa (ver `clear-on-null`).
+    assigneeUserId: col.nullable('assignee_user_id', read.textOrNull),
+    assigneeName: col.nullable('assignee_name', read.textOrNull),
     createdAt: col.createdAt(),
     updatedAt: col.updatedAt(),
   } satisfies ColumnsFor<ReminderProps>,
@@ -65,6 +71,45 @@ export class PgReminderRepository implements ReminderRepository {
   async delete(id: string, userId: string): Promise<boolean> {
     const { sql, params } = TABLE.deleteById(id, userId);
     const result = await pool.query(sql, params);
+    return (result.rowCount ?? 0) > 0;
+  }
+
+  async findAssignedTo(assigneeUserId: string, range: DueRange): Promise<AssignedReminder[]> {
+    const result = await pool.query(
+      `SELECT r.*, split_part(c.name, ' ', 1) AS child_first_name
+         FROM reminders r
+         JOIN children c ON c.id = r.child_id
+        WHERE r.assignee_user_id = $1
+          AND r.status = 'pending'
+          -- Só enquanto a pessoa ainda cuida da criança: quem perdeu o acesso
+          -- deixa de ver título e nome da criança.
+          AND (c.user_id = $1 OR EXISTS (
+                SELECT 1 FROM caregiver_shares cs
+                 WHERE cs.child_id = r.child_id AND cs.caregiver_user_id = $1
+                   AND cs.accepted_at IS NOT NULL))
+          AND ($2::timestamptz IS NULL OR r.due_at >= $2)
+          AND ($3::timestamptz IS NULL OR r.due_at <= $3)
+        ORDER BY r.due_at ASC`,
+      [assigneeUserId, range.from ?? null, range.to ?? null],
+    );
+    return result.rows.map((row) => ({
+      reminder: this.toEntity(row),
+      childFirstName: (row.child_first_name as string | null) ?? null,
+    }));
+  }
+
+  async markAssignedDone(id: string, assigneeUserId: string): Promise<boolean> {
+    const result = await pool.query(
+      `UPDATE reminders r SET status = 'done'
+         FROM children c
+        WHERE r.id = $2 AND c.id = r.child_id
+          AND r.assignee_user_id = $1 AND r.status = 'pending'
+          AND (c.user_id = $1 OR EXISTS (
+                SELECT 1 FROM caregiver_shares cs
+                 WHERE cs.child_id = r.child_id AND cs.caregiver_user_id = $1
+                   AND cs.accepted_at IS NOT NULL))`,
+      [assigneeUserId, id],
+    );
     return (result.rowCount ?? 0) > 0;
   }
 }

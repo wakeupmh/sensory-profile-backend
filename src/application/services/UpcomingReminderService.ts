@@ -20,6 +20,17 @@ export interface UpcomingReminderItem {
   dueAt: string;
   resourceType: string | null;
   resourceId: string | null;
+  /** Só nos lembretes manuais: quem cuida disto (ver ReminderService). */
+  assigneeUserId?: string | null;
+  assigneeName?: string | null;
+}
+
+export interface UpcomingReminderOptions {
+  /**
+   * Inclui os lembretes de OUTROS donos atribuídos a `userId` ("quem cuida
+   * disso"). Só o resumo diário pede; o feed da criança não os mostra.
+   */
+  includeAssignedToMe?: boolean;
 }
 
 interface DerivedRow {
@@ -41,14 +52,20 @@ export class UpcomingReminderService {
     private readonly reminderRepo: ReminderRepository,
   ) {}
 
-  async getUpcoming(userId: string, childId: string | undefined, days: number): Promise<UpcomingReminderItem[]> {
+  async getUpcoming(
+    userId: string,
+    childId: string | undefined,
+    days: number,
+    options: UpcomingReminderOptions = {},
+  ): Promise<UpcomingReminderItem[]> {
     const horizon = new Date();
     horizon.setDate(horizon.getDate() + days);
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    const [custom, medical, eduReview, eduEnd, schoolFollowup, milestones, medications, documents] = await Promise.all([
+    const [custom, assigned, medical, eduReview, eduEnd, schoolFollowup, milestones, medications, documents] = await Promise.all([
       this.reminderRepo.findAllByUser(userId, { childId, status: 'pending' }),
+      options.includeAssignedToMe ? this.reminderRepo.findAssignedTo(userId, { to: horizon }) : Promise.resolve([]),
       this.queryDerived(
         `SELECT id, child_id, COALESCE('Retorno: ' || specialty, 'Retorno médico') AS title, follow_up_date::timestamptz AS due_at
          FROM medical_appointments
@@ -112,18 +129,30 @@ export class UpcomingReminderService {
 
     const customItems: UpcomingReminderItem[] = custom
       .filter((r: Reminder) => r.getDueAt() <= horizon)
-      .map((r: Reminder) => ({
-        source: 'custom' as const,
-        type: 'custom',
-        id: r.getId(),
-        childId: r.getChildId(),
-        title: r.getTitle(),
-        dueAt: r.getDueAt().toISOString(),
-        resourceType: r.getResourceType(),
-        resourceId: r.getResourceId(),
-      }));
+      .map((r: Reminder) => this.toCustomItem(r));
 
-    return [...customItems, ...derived].sort((a, b) => a.dueAt.localeCompare(b.dueAt));
+    // Os de outros donos: o dono de cada um é quem os lista no próprio feed,
+    // então aqui só entram os que não são da própria conta (sem repetir).
+    const assignedItems: UpcomingReminderItem[] = assigned
+      .filter(({ reminder }) => reminder.getUserId() !== userId)
+      .map(({ reminder }) => this.toCustomItem(reminder));
+
+    return [...customItems, ...assignedItems, ...derived].sort((a, b) => a.dueAt.localeCompare(b.dueAt));
+  }
+
+  private toCustomItem(r: Reminder): UpcomingReminderItem {
+    return {
+      source: 'custom',
+      type: 'custom',
+      id: r.getId(),
+      childId: r.getChildId(),
+      title: r.getTitle(),
+      dueAt: r.getDueAt().toISOString(),
+      resourceType: r.getResourceType(),
+      resourceId: r.getResourceId(),
+      assigneeUserId: r.getAssigneeUserId(),
+      assigneeName: r.getAssigneeName(),
+    };
   }
 
   private async queryDerived(sql: string, userId: string, childId: string | undefined, from: Date, to: Date) {

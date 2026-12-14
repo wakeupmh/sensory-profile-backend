@@ -15,6 +15,8 @@ const router = Router();
 router.use(authMiddleware);
 
 router.get('/', controller.get.bind(controller));
+// PATCH é o que o frontend usa; PUT é o mesmo handler, para quem manda o verbo "de substituir".
 router.patch('/', controller.update.bind(controller));
+router.put('/', controller.update.bind(controller));
 
 export default router;

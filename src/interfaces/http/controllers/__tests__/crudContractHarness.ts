@@ -33,6 +33,7 @@ import { DevelopmentalMilestoneService } from '../../../../application/services/
 import { CommunicationLogService } from '../../../../application/services/CommunicationLogService';
 import { ReminderService } from '../../../../application/services/ReminderService';
 import { UpcomingReminderService } from '../../../../application/services/UpcomingReminderService';
+import { ReminderPeopleService } from '../../../../application/services/ReminderPeopleService';
 
 export type ServiceCall = { method: string; args: unknown[] };
 
@@ -342,6 +343,7 @@ export const CRUD_CASES: CaseDef[] = [
       new ReminderController(
         makeServiceStub(ENTITY_CRUD, calls) as unknown as ReminderService,
         makeServiceStub({ getUpcoming: [{ id: 'up-1' }, { id: 'up-2' }] }, calls) as unknown as UpcomingReminderService,
+        makeServiceStub({ listPeople: [] }, calls) as unknown as ReminderPeopleService,
       ) as unknown as Handlers,
     reqs: {
       list: { userId: OWNER, query: { childId: CHILD, status: 'pending' } },

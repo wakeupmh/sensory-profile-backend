@@ -16,8 +16,12 @@ export class NotificationPreferencesController {
 
   update = asyncHandler(async (req: Request, res: Response) => {
     const userId = requireUserId(req);
-    const { reminderEmailsEnabled } = updateNotificationPreferencesSchema.parse(req.body);
-    const profile = await this.service.setReminderEmailsEnabled(userId, reminderEmailsEnabled);
+    const { reminderEmailsEnabled, calmUntil } = updateNotificationPreferencesSchema.parse(req.body);
+    const profile = await this.service.update(userId, {
+      reminderEmailsEnabled,
+      // `undefined` = não mexer; `null` = sair do modo calmo; texto = até quando.
+      calmUntil: calmUntil === undefined ? undefined : calmUntil === null ? null : new Date(calmUntil),
+    });
     jsonResponse(res, profile.toJSON(), 200, { message: 'Preferências atualizadas' });
   });
 }

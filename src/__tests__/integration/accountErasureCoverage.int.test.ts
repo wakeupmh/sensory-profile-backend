@@ -44,6 +44,8 @@ const USER_COLUMNS = [
   'member_user_id',
   'invited_by_user_id',
   'created_by_user_id',
+  // "Quem cuida disso": o responsável de um lembrete é um `sub` de outra pessoa.
+  'assignee_user_id',
 ];
 
 /** Deleted by name — either in ACCOUNT_SCOPED_DELETES, or explicitly inside eraseAccount's transaction. */
@@ -84,6 +86,7 @@ const ERASED_DIRECTLY = new Set([
  */
 const ERASED_BY_CASCADE = new Map([
   ['about_shares.user_id', 'children'],
+  ['insurance_denials.user_id', 'children'],
   ['care_handoffs.user_id', 'children'],
   ['child_about_pages.user_id', 'children'],
   ['ai_summaries.user_id', 'children'],
@@ -129,6 +132,10 @@ const ERASED_BY_CASCADE = new Map([
  * behaviour cannot drift apart the way the old table-level list did.
  */
 const NEUTRALISED_ON_ERASURE = new Map<string, string>([
+  [
+    'reminders.assignee_user_id',
+    'quem cuida de um lembrete pode ser um cuidador ou o dono de outra família; eraseAccount zera assignee_user_id e assignee_name para esta pessoa, e o lembrete continua na criança',
+  ],
   [
     'clinic_members.member_user_id',
     'a clínica é do quadro dela, não de quem apaga a conta: eraseAccount zera member_user_id e marca revoked_at, tirando a pessoa do quadro na hora',

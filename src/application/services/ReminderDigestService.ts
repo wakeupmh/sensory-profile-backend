@@ -34,6 +34,15 @@ function reminderKey(item: UpcomingReminderItem): string {
   return `${item.source}:${item.type}:${item.id}`;
 }
 
+/**
+ * Modo "dia difícil": o que continua chegando é só o que é de remédio. O
+ * `type` `medication_ending` é o único item derivado de medicação; os
+ * lembretes manuais não carregam tipo de remédio, então saem.
+ */
+export function isMedicationItem(item: UpcomingReminderItem): boolean {
+  return item.type === 'medication_ending';
+}
+
 function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString('pt-BR');
 }
@@ -126,7 +135,7 @@ export class ReminderDigestService {
       await Promise.all(
         ids.slice(i, i + USER_BATCH_SIZE).map(async (userId) => {
           try {
-            const items = await this.upcomingReminderService.getUpcoming(userId, undefined, NOTIFY_WINDOW_DAYS);
+            const items = await this.itemsForDigest(userId);
             if (items.length === 0) return;
 
             let notified = false;
@@ -157,6 +166,19 @@ export class ReminderDigestService {
     }
 
     return result;
+  }
+
+  /**
+   * O que entra no resumo deste usuário: os próprios lembretes, mais os que
+   * outros donos atribuíram a ele. Em modo calmo, só o que é de remédio.
+   */
+  private async itemsForDigest(userId: string): Promise<UpcomingReminderItem[]> {
+    const items = await this.upcomingReminderService.getUpcoming(userId, undefined, NOTIFY_WINDOW_DAYS, {
+      includeAssignedToMe: true,
+    });
+    const profile = await this.userProfileRepo.findByUserId(userId);
+    if (!profile?.isCalm()) return items;
+    return items.filter(isMedicationItem);
   }
 
   private async groupPushSubscriptionsByUser(): Promise<Map<string, PushSubscription[]>> {

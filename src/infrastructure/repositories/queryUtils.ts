@@ -25,6 +25,7 @@ export const CHILD_SCOPED_TABLES = new Set([
   'documents',
   'education_plans',
   'goals',
+  'insurance_denials',
   'learnings',
   'medical_appointments',
   'medications',
