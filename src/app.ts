@@ -29,6 +29,8 @@ import sharedChildRoutes from './interfaces/http/routes/sharedChildRoutes';
 import sharedNoteRoutes from './interfaces/http/routes/sharedNoteRoutes';
 import documentRoutes from './interfaces/http/routes/documentRoutes';
 import reminderRoutes from './interfaces/http/routes/reminderRoutes';
+import reminderAssignedRoutes from './interfaces/http/routes/reminderAssignedRoutes';
+import insuranceDenialRoutes from './interfaces/http/routes/insuranceDenialRoutes';
 import goalRoutes from './interfaces/http/routes/goalRoutes';
 import learningRoutes from './interfaces/http/routes/learningRoutes';
 import aboutRoutes from './interfaces/http/routes/aboutRoutes';
@@ -158,7 +160,10 @@ export function createApp(dbPool: Pool = pool): express.Express {
   app.use('/api/shared/notes', sharedNoteRoutes);
   app.use('/api/shared', sharedAccessRoutes);
   app.use('/api/documents', documentRoutes);
+  // Antes de '/api/reminders': o domainRouter desta casa recusaria/estreitaria a lista "é comigo".
+  app.use('/api/reminders/assigned-to-me', reminderAssignedRoutes);
   app.use('/api/reminders', reminderRoutes);
+  app.use('/api/insurance-denials', insuranceDenialRoutes);
   app.use('/api/goals', goalRoutes);
   app.use('/api/learnings', learningRoutes);
   app.use('/api/about', aboutRoutes);

@@ -1,5 +1,5 @@
 import { UserProfile } from '../../domain/entities/UserProfile';
-import { UserProfileRepository } from '../../domain/repositories/UserProfileRepository';
+import { UserProfileRepository, UserPreferencesUpdate } from '../../domain/repositories/UserProfileRepository';
 
 export class NotificationPreferencesService {
   constructor(private readonly repo: UserProfileRepository) {}
@@ -15,6 +15,7 @@ export class NotificationPreferencesService {
       userId,
       email: null,
       reminderEmailsEnabled: true,
+      calmUntil: null,
       createdAt: new Date(0),
       updatedAt: new Date(0),
     });
@@ -22,5 +23,9 @@ export class NotificationPreferencesService {
 
   setReminderEmailsEnabled(userId: string, enabled: boolean): Promise<UserProfile> {
     return this.repo.setReminderEmailsEnabled(userId, enabled);
+  }
+
+  update(userId: string, input: UserPreferencesUpdate): Promise<UserProfile> {
+    return this.repo.updatePreferences(userId, input);
   }
 }

@@ -14,6 +14,10 @@ export interface ReminderProps {
   resourceType: string | null;
   resourceId: string | null;
   notes: string | null;
+  /** `sub` de quem deve cuidar disto, quando não é o próprio dono. NULL = ninguém em especial. */
+  assigneeUserId: string | null;
+  /** Nome do responsável no momento da atribuição (até 80 caracteres). */
+  assigneeName: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -30,6 +34,8 @@ export class Reminder extends Entity<ReminderProps> {
   getResourceType(): string | null { return this.props.resourceType; }
   getResourceId(): string | null { return this.props.resourceId; }
   getNotes(): string | null { return this.props.notes; }
+  getAssigneeUserId(): string | null { return this.props.assigneeUserId; }
+  getAssigneeName(): string | null { return this.props.assigneeName; }
   getCreatedAt(): Date { return this.props.createdAt; }
   getUpdatedAt(): Date { return this.props.updatedAt; }
 

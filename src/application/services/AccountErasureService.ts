@@ -115,6 +115,7 @@ export const AUTHOR_ATTRIBUTED_TABLES = [
   'education_plans',
   'goals',
   'goal_progress_entries',
+  'insurance_denials',
   'learnings',
   'medical_appointments',
   'medications',
@@ -241,6 +242,14 @@ export class AccountErasureService {
       for (const table of AUTHOR_ATTRIBUTED_TABLES) {
         await client.query(`UPDATE ${table} SET author_user_id = NULL WHERE author_user_id = $1`, [userId]);
       }
+
+      // "Quem cuida disso": o lembrete de outra família que atribuiu uma
+      // tarefa a esta pessoa continua existindo para o dono, sem apontar mais
+      // para quem pediu a eliminação. Nome e id saem juntos.
+      await client.query(
+        `UPDATE reminders SET assignee_user_id = NULL, assignee_name = NULL WHERE assignee_user_id = $1`,
+        [userId],
+      );
 
       // A existência da tabela é checada em tempo de execução em vez de
       // assumida: a eliminação de conta não pode falhar num ambiente que
