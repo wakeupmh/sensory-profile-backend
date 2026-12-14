@@ -80,6 +80,8 @@ const ERASED_DIRECTLY = new Set([
  * and INTENTIONALLY_RETAINED below for those.
  */
 const ERASED_BY_CASCADE = new Map([
+  ['about_shares.user_id', 'children'],
+  ['child_about_pages.user_id', 'children'],
   ['ai_summaries.user_id', 'children'],
   ['appointment_questions.user_id', 'children'],
   ['anamnese_shares.granted_by_user_id', 'anamneses / professionals'],

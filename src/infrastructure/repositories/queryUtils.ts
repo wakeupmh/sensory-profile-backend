@@ -9,10 +9,12 @@ import { currentScope } from '../database/requestScope';
  * fora, do mesmo jeito que o teste de cobertura da eliminação faz.
  */
 export const CHILD_SCOPED_TABLES = new Set([
+  'about_shares',
   'access_logs',
   'ai_summaries',
   'appointment_questions',
   'caregiver_shares',
+  'child_about_pages',
   'child_shares',
   'communication_logs',
   'comorbidities',
@@ -35,6 +37,7 @@ export const CHILD_SCOPED_TABLES = new Set([
 ]);
 
 export const GOVERNANCE_TABLES = new Set([
+  'about_shares',
   'access_logs',
   'caregiver_shares',
   'child_shares',

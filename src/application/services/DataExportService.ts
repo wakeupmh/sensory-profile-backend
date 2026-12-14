@@ -98,6 +98,10 @@ export const CHILD_LINKED_QUERIES = {
   accessLogs: `SELECT * FROM access_logs WHERE actor_user_id = $1 AND child_id = $2 ORDER BY created_at`,
   reminders: `SELECT * FROM reminders WHERE user_id = $1 AND child_id = $2 ORDER BY due_at`,
   // Omit raw bearer `token` from exported report_shares rows (S7)
+  aboutPage: `SELECT * FROM child_about_pages WHERE user_id = $1 AND child_id = $2`,
+  // Sem o `token` bruto, como em reportShares.
+  aboutShares: `SELECT id, user_id, child_id, expires_at, created_at
+     FROM about_shares WHERE user_id = $1 AND child_id = $2 ORDER BY created_at`,
   reportShares: `SELECT id, user_id, child_id, period_days, expires_at, created_at
      FROM report_shares WHERE user_id = $1 AND child_id = $2 ORDER BY created_at`,
   childShares: `SELECT * FROM child_shares WHERE granted_by_user_id = $1 AND child_id = $2 ORDER BY created_at`,

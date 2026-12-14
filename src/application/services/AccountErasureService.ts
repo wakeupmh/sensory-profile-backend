@@ -99,6 +99,7 @@ const ACCOUNT_SCOPED_DELETES = [
  */
 export const AUTHOR_ATTRIBUTED_TABLES = [
   'appointment_questions',
+  'child_about_pages',
   'communication_logs',
   'comorbidities',
   'daily_logs',
