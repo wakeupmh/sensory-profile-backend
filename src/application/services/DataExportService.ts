@@ -99,6 +99,9 @@ export const CHILD_LINKED_QUERIES = {
   reminders: `SELECT * FROM reminders WHERE user_id = $1 AND child_id = $2 ORDER BY due_at`,
   // Omit raw bearer `token` from exported report_shares rows (S7)
   aboutPage: `SELECT * FROM child_about_pages WHERE user_id = $1 AND child_id = $2`,
+  // "Passar o turno": o resumo e o recado de cada troca. `author_name` é o
+  // nome que a pessoa tinha na equipe; sai junto com o registro.
+  careHandoffs: `SELECT * FROM care_handoffs WHERE user_id = $1 AND child_id = $2 ORDER BY created_at`,
   // Sem o `token` bruto, como em reportShares.
   aboutShares: `SELECT id, user_id, child_id, expires_at, created_at
      FROM about_shares WHERE user_id = $1 AND child_id = $2 ORDER BY created_at`,

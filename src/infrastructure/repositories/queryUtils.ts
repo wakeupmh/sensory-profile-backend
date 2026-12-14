@@ -15,6 +15,7 @@ export const CHILD_SCOPED_TABLES = new Set([
   'appointment_questions',
   'caregiver_shares',
   'child_about_pages',
+  'care_handoffs',
   'child_shares',
   'communication_logs',
   'comorbidities',

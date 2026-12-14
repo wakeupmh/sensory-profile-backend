@@ -66,6 +66,7 @@ const ERASED_DIRECTLY = new Set([
   'smart_form_templates.user_id',
   'goal_comments.author_user_id',
   'goal_comment_thanks.user_id',
+  'care_handoffs.author_user_id',
   'user_profiles.user_id',
 ]);
 
@@ -83,6 +84,7 @@ const ERASED_DIRECTLY = new Set([
  */
 const ERASED_BY_CASCADE = new Map([
   ['about_shares.user_id', 'children'],
+  ['care_handoffs.user_id', 'children'],
   ['child_about_pages.user_id', 'children'],
   ['ai_summaries.user_id', 'children'],
   ['appointment_questions.user_id', 'children'],

@@ -16,6 +16,9 @@ import { registerMomentsRoutes } from './momentsRoutes';
 import { MomentsService } from '../../../application/services/MomentsService';
 import { registerNoticedRoutes } from './noticedRoutes';
 import { NoticedService } from '../../../application/services/NoticedService';
+import { registerHandoffRoutes } from './handoffRoutes';
+import { CareHandoffService } from '../../../application/services/CareHandoffService';
+import { PgCareHandoffRepository } from '../../../infrastructure/repositories/PgCareHandoffRepository';
 
 import { ChildShareController } from '../controllers/ChildShareController';
 import { ChildShareService } from '../../../application/services/ChildShareService';
@@ -76,6 +79,7 @@ router.get('/:childId/timeline', controller.getTimeline.bind(controller));
 registerPatternRoutes(router, new PatternService(pool));
 registerMomentsRoutes(router, new MomentsService(pool));
 registerNoticedRoutes(router, new NoticedService(pool));
+registerHandoffRoutes(router, new CareHandoffService(new PgCareHandoffRepository(), pool));
 router.get(
   '/:childId/export',
   accountExportLimiter,
