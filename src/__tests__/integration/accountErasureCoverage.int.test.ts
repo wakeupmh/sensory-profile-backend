@@ -57,6 +57,7 @@ const ERASED_DIRECTLY = new Set([
   'caregiver_shares.caregiver_user_id',
   'push_subscriptions.user_id',
   'caregiver_checkins.user_id',
+  'moment_seen.user_id',
   'therapists.user_id',
   'examiners.user_id',
   'caregivers.user_id',
@@ -64,6 +65,8 @@ const ERASED_DIRECTLY = new Set([
   'consents.user_id',
   'smart_form_templates.user_id',
   'goal_comments.author_user_id',
+  'goal_comment_thanks.user_id',
+  'care_handoffs.author_user_id',
   'user_profiles.user_id',
 ]);
 
@@ -81,6 +84,7 @@ const ERASED_DIRECTLY = new Set([
  */
 const ERASED_BY_CASCADE = new Map([
   ['about_shares.user_id', 'children'],
+  ['care_handoffs.user_id', 'children'],
   ['child_about_pages.user_id', 'children'],
   ['ai_summaries.user_id', 'children'],
   ['appointment_questions.user_id', 'children'],

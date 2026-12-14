@@ -55,6 +55,8 @@ router.get('/:childId/goals/:goalId/comments', goalComments.list);
 router.post('/:childId/goals/:goalId/comments', goalComments.create);
 router.patch('/:childId/goals/:goalId/comments/:commentId', goalComments.update);
 router.delete('/:childId/goals/:goalId/comments/:commentId', goalComments.remove);
+router.put('/:childId/goals/:goalId/comments/:commentId/thanks', goalComments.thank);
+router.delete('/:childId/goals/:goalId/comments/:commentId/thanks', goalComments.unthank);
 
 // Limited write: professional-authored notes, never mutating the owner's own records.
 router.post('/:childId/notes', professionalNoteController.create.bind(professionalNoteController));

@@ -36,4 +36,11 @@ export interface GoalCommentRepository {
   /** Active care-team membership of this user on this child: name + role. */
   findCareTeamMember(childId: string, memberUserId: string): Promise<{ name: string; role: string } | null>;
   findProfessional(professionalId: string): Promise<{ name: string; profession: string | null } | null>;
+  /** "Obrigado" por comentário da meta: contagem e se o próprio `viewerUserId` agradeceu. */
+  thanksSummary(goalId: string, viewerUserId: string): Promise<Map<string, { count: number; mine: boolean }>>;
+  /** Comentário pela meta (o mesmo escopo que as demais operações). */
+  findComment(commentId: string, goalId: string): Promise<{ id: string; authorUserId: string } | null>;
+  /** Idempotente: agradecer de novo não duplica. */
+  addThank(commentId: string, userId: string): Promise<void>;
+  removeThank(commentId: string, userId: string): Promise<void>;
 }

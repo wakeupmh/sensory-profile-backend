@@ -88,6 +88,13 @@ const TABLES_INTENTIONALLY_NOT_CHILD_SCOPED = new Map([
     'ACL do care team: autorizada por granted_by_user_id/member_user_id, sem coluna user_id',
   ],
   [
+    'moment_seen',
+    // "Já vi" dos momentos: chaveado pelo VISUALIZADOR (user_id de quem olha),
+    // não pela criança. Lido só por MomentsService, depois de resolveChildOwner
+    // conferir o acesso; a disjunção do dono/care team não se aplica a ele.
+    'marca de visto por visualizador: chaveada por user_id de quem olha, lida só após resolveChildOwner',
+  ],
+  [
     'professional_child_views',
     // Marca de "última visita" do profissional no painel de pacientes: é do
     // profissional (viewer_user_id), não dado da criança, e não tem user_id.

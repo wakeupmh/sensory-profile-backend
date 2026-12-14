@@ -73,6 +73,20 @@ export class GoalCommentController {
         await this.logShared(access, 'write', req.params.commentId);
         res.status(204).send();
       }),
+      thank: asyncHandler(async (req: Request, res: Response) => {
+        const access = await this.access(req, shared);
+        assertValidId(req.params.commentId, 'comment ID');
+        await this.service.thank(req.params.goalId, req.params.commentId, access);
+        await this.logShared(access, 'write', req.params.commentId);
+        res.status(204).send();
+      }),
+      unthank: asyncHandler(async (req: Request, res: Response) => {
+        const access = await this.access(req, shared);
+        assertValidId(req.params.commentId, 'comment ID');
+        await this.service.unthank(req.params.goalId, req.params.commentId, access);
+        await this.logShared(access, 'write', req.params.commentId);
+        res.status(204).send();
+      }),
     };
   }
 

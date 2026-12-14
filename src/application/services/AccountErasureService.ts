@@ -52,6 +52,8 @@ const ACCOUNT_SCOPED_DELETES = [
   `DELETE FROM push_subscriptions WHERE user_id = $1`,
   // "E você, como está hoje?": o check-in privado do próprio cuidador.
   `DELETE FROM caregiver_checkins WHERE user_id = $1`,
+  // "Já vi" dos momentos: é do visualizador, não da criança.
+  `DELETE FROM moment_seen WHERE user_id = $1`,
   // Contatos cadastrados pelo usuário: guardam nome/telefone/e-mail de
   // pessoas reais e não têm child_id, então nenhum cascade os alcança.
   `DELETE FROM therapists WHERE user_id = $1`,
@@ -65,10 +67,14 @@ const ACCOUNT_SCOPED_DELETES = [
   `DELETE FROM smart_form_templates WHERE user_id = $1`,
   // Marcas de "última visita" do profissional no painel de pacientes.
   `DELETE FROM professional_child_views WHERE viewer_user_id = $1`,
+  // "Obrigado" que esta pessoa deu a notas de outras pessoas: sai com ela.
+  `DELETE FROM goal_comment_thanks WHERE user_id = $1`,
   // Comentários em metas de QUALQUER criança (inclusive de outras famílias):
   // são palavras desta pessoa, com nome/especialidade fotografados na linha,
   // então saem com ela em vez de só perderem a autoria.
   `DELETE FROM goal_comments WHERE author_user_id = $1`,
+  // "Passar o turno" escritos por esta pessoa: trazem o nome dela na linha.
+  `DELETE FROM care_handoffs WHERE author_user_id = $1`,
   // Por último: as tabelas acima podem ser lidas por triggers/FKs antes disto.
   `DELETE FROM user_profiles WHERE user_id = $1`,
 ] as const;

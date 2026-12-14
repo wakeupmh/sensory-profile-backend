@@ -50,6 +50,16 @@ function setup() {
     ),
     findCareTeamMember: jest.fn().mockResolvedValue({ name: 'Bia', role: 'fonoaudiologia' }),
     findProfessional: jest.fn().mockResolvedValue({ name: 'Dra. Carla', profession: 'Terapeuta ocupacional' }),
+    thanksSummary: jest.fn().mockResolvedValue(new Map([['c2', { count: 2, mine: true }]])),
+    findComment: jest.fn().mockImplementation(async (commentId: string, goalId: string) =>
+      goalId === GOAL && commentId === 'c1'
+        ? { id: 'c1', authorUserId: OWNER }
+        : goalId === GOAL && commentId === 'c2'
+          ? { id: 'c2', authorUserId: PRO_USER }
+          : null,
+    ),
+    addThank: jest.fn().mockResolvedValue(undefined),
+    removeThank: jest.fn().mockResolvedValue(undefined),
   };
   const goalRepo = {
     findById: jest.fn().mockImplementation(async (id: string, userId: string) =>
@@ -181,5 +191,56 @@ describe('GoalCommentService', () => {
     const updated = await service.update(GOAL, 'c1', 'novo', owner);
     expect(updated).toMatchObject({ content: 'novo', edited: true, isMine: true });
     await expect(service.remove(GOAL, 'c1', owner)).resolves.toBeUndefined();
+  });
+
+  test('list returns thanksCount and thankedByMe per comment, never who thanked', async () => {
+    const { service, repo } = setup();
+    const list = await service.list(GOAL, owner);
+    expect(repo.thanksSummary).toHaveBeenCalledWith(GOAL, OWNER);
+    expect(list[1]).toMatchObject({ id: 'c2', thanksCount: 2, thankedByMe: true });
+    expect(list[0]).toMatchObject({ id: 'c1', thanksCount: 0, thankedByMe: false });
+    for (const c of list) {
+      expect(c).not.toHaveProperty('authorUserId');
+      expect(c).not.toHaveProperty('thankedBy');
+    }
+  });
+
+  test('family thanks a professional note; the thank is keyed by the caller', async () => {
+    const { service, repo } = setup();
+    await service.thank(GOAL, 'c2', owner);
+    expect(repo.addThank).toHaveBeenCalledWith('c2', OWNER);
+  });
+
+  test('professional thanks a family note through the shared door', async () => {
+    const { service, repo } = setup();
+    await service.thank(GOAL, 'c1', pro);
+    expect(repo.addThank).toHaveBeenCalledWith('c1', PRO_USER);
+  });
+
+  test('cannot thank your own comment (400)', async () => {
+    const { service, repo } = setup();
+    await expect(service.thank(GOAL, 'c1', owner)).rejects.toBeInstanceOf(ValidationError);
+    expect(repo.addThank).not.toHaveBeenCalled();
+  });
+
+  test('thanking a comment that is not on this goal is 404', async () => {
+    const { service, repo } = setup();
+    await expect(service.thank(GOAL, 'missing', owner)).rejects.toBeInstanceOf(NotFoundError);
+    expect(repo.addThank).not.toHaveBeenCalled();
+  });
+
+  test('thank without access to the goal is 404 and writes nothing', async () => {
+    const { service, repo, childShareRepo } = setup();
+    childShareRepo.hasScope.mockResolvedValue(false);
+    await expect(service.thank(GOAL, 'c1', pro)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(service.unthank(GOAL, 'c1', { kind: 'household', userId: 'stranger' })).rejects.toBeInstanceOf(NotFoundError);
+    expect(repo.addThank).not.toHaveBeenCalled();
+    expect(repo.removeThank).not.toHaveBeenCalled();
+  });
+
+  test('unthank removes the caller\'s own thank', async () => {
+    const { service, repo } = setup();
+    await service.unthank(GOAL, 'c2', owner);
+    expect(repo.removeThank).toHaveBeenCalledWith('c2', OWNER);
   });
 });
