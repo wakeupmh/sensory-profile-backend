@@ -66,7 +66,7 @@ function makePool(config: PoolConfig = {}) {
   const query = jest.fn().mockImplementation((sql: string, params: unknown[] = []) => {
     calls.push({ sql, params });
     if (sql.includes('FROM children')) return Promise.resolve({ rows: childOwned ? [{ '?column?': 1 }] : [] });
-    if (sql.includes('SELECT audio_storage_key, transcript_key FROM daily_reports')) {
+    if (sql.includes('SELECT audio_storage_key, transcript_key, author_user_id FROM daily_reports')) {
       return Promise.resolve({ rows: previousKeys });
     }
     if (sql.includes('INSERT INTO daily_reports')) return Promise.resolve({ rows: [{ id: REPORT }] });

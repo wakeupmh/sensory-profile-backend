@@ -1,7 +1,7 @@
 import { Pool } from 'pg';
 import { z } from 'zod';
 import { v7 as uuidv7 } from 'uuid';
-import { NotFoundError, ValidationError } from '../../infrastructure/utils/errors/CustomErrors';
+import { ConflictError, NotFoundError, ValidationError } from '../../infrastructure/utils/errors/CustomErrors';
 import { S3StorageService } from '../../infrastructure/storage/S3StorageService';
 import {
   TranscriptionService,
@@ -164,7 +164,7 @@ export class DailyReportService {
     // relato anterior são lidas antes de o upsert as zerar — depois disso
     // ninguém mais saberia que aqueles objetos existem no bucket.
     const previous = await this.pool.query(
-      `SELECT audio_storage_key, transcript_key FROM daily_reports WHERE child_id = $1 AND report_date = $2`,
+      `SELECT audio_storage_key, transcript_key, author_user_id FROM daily_reports WHERE child_id = $1 AND report_date = $2`,
       [childId, reportDate],
     );
     const previousKeys: string[] = previous.rows.flatMap((r) =>
@@ -181,6 +181,14 @@ export class DailyReportService {
     // existia.
     const { actingUserId } = currentScope();
     const authorUserId = actingUserId && actingUserId !== ownerUserId ? actingUserId : null;
+
+    // Quem não é dono (care team, cuidador delegado) só regrava o relato do
+    // dia que ele mesmo gravou: sobrescrever zera o áudio e a transcrição de
+    // outra pessoa e apaga os arquivos dela.
+    const existing = previous.rows[0] as { author_user_id: string | null } | undefined;
+    if (existing && authorUserId && existing.author_user_id !== authorUserId) {
+      throw new ConflictError('Já existe um relato deste dia gravado por outra pessoa');
+    }
 
     // O upsert vem antes de calcular a chave do áudio, porque a chave precisa
     // conter o id da linha — e num ON CONFLICT o id que vale é o da linha que
@@ -199,9 +207,14 @@ export class DailyReportService {
          error = NULL,
          transcribe_job_name = NULL,
          transcript_key = NULL
+       WHERE $3::text IS NULL OR daily_reports.author_user_id = $3
        RETURNING id`,
       [uuidv7(), ownerUserId, authorUserId, childId, reportDate],
     );
+    // Sem linha: outra pessoa gravou o relato do dia entre a leitura e o upsert.
+    if (!upserted.rows[0]) {
+      throw new ConflictError('Já existe um relato deste dia gravado por outra pessoa');
+    }
     const { id } = upserted.rows[0] as { id: string };
 
     const extension = mimeToAudioExtension(mimeType);

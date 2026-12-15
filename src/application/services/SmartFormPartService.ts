@@ -104,6 +104,12 @@ export class SmartFormPartService {
     );
     const row = rows[0];
     if (!row) throw new NotFoundError('Formulário', submissionId);
+    // Delegação para uma criança só: a URL não traz o childId, então o
+    // middleware não tem como conferir; conferimos aqui contra o formulário.
+    const { restrictedToChildId } = currentScope();
+    if (restrictedToChildId && row.child_id !== restrictedToChildId) {
+      throw new NotFoundError('Formulário', submissionId);
+    }
     let ownerId: string;
     try {
       ownerId = await resolveChildOwner(this.pool, row.child_id, userId);
@@ -205,9 +211,15 @@ export class SmartFormPartService {
 
   async remove(submissionId: string, userId: string, partId: string): Promise<void> {
     const sub = await this.loadSubmission(submissionId, userId);
+    // O dono apaga qualquer pedido do formulário; quem não é dono (care team)
+    // só apaga os pedidos que criou.
+    const actor = this.actor(userId);
+    const isOwner = actor === sub.user_id;
     const result = await this.pool.query(
-      `DELETE FROM smart_form_parts WHERE id = $1 AND submission_id = $2 AND child_id = $3`,
-      [partId, sub.id, sub.child_id],
+      `DELETE FROM smart_form_parts
+        WHERE id = $1 AND submission_id = $2 AND child_id = $3
+          AND ($4::boolean OR author_user_id = $5)`,
+      [partId, sub.id, sub.child_id, isOwner, actor],
     );
     if (!result.rowCount) throw new NotFoundError('Pedido', partId);
   }
