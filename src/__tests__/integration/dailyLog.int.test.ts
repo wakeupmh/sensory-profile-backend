@@ -2,7 +2,7 @@
  * Integration tests for DailyLogService CRUD operations.
  *
  * These tests exercise DailyLogService against a mock DailyLogRepository,
- * following the same pattern as mchatFollowup.int.test.ts — no real database
+ * following the same pattern as the other integration tests — no real database
  * connection is required. All repository methods are mocked via jest.fn().
  *
  * Tests:

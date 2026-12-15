@@ -47,7 +47,7 @@ import {
   mapInstrumentResponse,
   startCompile,
 } from './smartFormCompiler';
-import { KnownInstrumentId } from '../../domain/entities/SmartFormTemplate';
+import { KnownInstrumentId, toKnownInstrumentId } from '../../domain/entities/SmartFormTemplate';
 
 const DEFAULT_MODEL_ID = 'us.anthropic.claude-haiku-4-5-20251001-v1:0';
 
@@ -995,10 +995,12 @@ Regras:
 
     const byInstrument = new Map<KnownInstrumentId, typeof fields>();
     for (const field of fields) {
-      if (!field.instrumentRef) continue;
-      const list = byInstrument.get(field.instrumentRef.instrumentId) ?? [];
+      // Templates saved before a licensed instrument was removed may still point at it: skip those.
+      const instrumentId = toKnownInstrumentId(field.instrumentRef?.instrumentId);
+      if (!instrumentId) continue;
+      const list = byInstrument.get(instrumentId) ?? [];
       list.push(field);
-      byInstrument.set(field.instrumentRef.instrumentId, list);
+      byInstrument.set(instrumentId, list);
     }
 
     for (const [instrumentId, instrumentFields] of byInstrument) {
@@ -1030,7 +1032,7 @@ Regras:
       const dateLabel = rows[0].assessment_date
         ? new Date(rows[0].assessment_date).toLocaleDateString('pt-BR')
         : 'recente';
-      const label = instrumentId === 'mchat-r' ? 'M-CHAT-R' : 'ATEC';
+      const label = instrumentId.toUpperCase();
 
       for (const field of instrumentFields) {
         const itemId = String(INSTRUMENT_ITEM_ID_BASE[instrumentId] + field.instrumentRef!.itemNumber);

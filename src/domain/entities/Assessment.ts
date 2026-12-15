@@ -1,4 +1,6 @@
-export const DEFAULT_INSTRUMENT_ID = 'crianca-3-14';
+// Placeholder for the constructor only. Creates always pass an explicit,
+// registered instrumentId; rows read from the database always carry theirs.
+export const NO_INSTRUMENT_ID = '';
 
 export class Assessment {
   constructor(
@@ -18,7 +20,7 @@ export class Assessment {
     private id?: string,
     private createdAt?: Date,
     private updatedAt?: Date,
-    private instrumentId: string = DEFAULT_INSTRUMENT_ID,
+    private instrumentId: string = NO_INSTRUMENT_ID,
     private scoresJson: Record<string, unknown> | null = null,
     private parentAssessmentId: string | null = null
   ) {}

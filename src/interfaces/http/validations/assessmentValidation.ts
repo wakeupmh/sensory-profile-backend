@@ -1,32 +1,22 @@
 import { z } from 'zod';
-import { ValidationError } from '../../../infrastructure/utils/errors/CustomErrors';
-import { DEFAULT_INSTRUMENT_ID } from '../../../domain/entities/Assessment';
-import { getInstrument } from '../../../instruments';
-import { calculateAgeUTC } from '../../../infrastructure/utils/date';
+import { getInstrument, listInstruments } from '../../../instruments';
 
-// Instrument whose 3-14 age and required-response checks run here; its raw
-// scores are computed from responses in AssessmentService.
-const LEGACY_INSTRUMENT_ID = DEFAULT_INSTRUMENT_ID;
-
-export const isLegacyInstrument = (instrumentId?: string): boolean =>
-  (instrumentId ?? LEGACY_INSTRUMENT_ID) === LEGACY_INSTRUMENT_ID;
-
-const instrumentIdSchema = z
-  .string()
+const instrumentIdFormat = z
+  .string({ required_error: 'instrumentId é obrigatório' })
   .min(1, 'Instrument ID cannot be empty')
   .max(100, 'Instrument ID must not exceed 100 characters')
-  .regex(/^[a-z0-9-]+$/i, 'Instrument ID contains invalid characters')
-  .default(LEGACY_INSTRUMENT_ID);
+  .regex(/^[a-z0-9-]+$/i, 'Instrument ID contains invalid characters');
 
-
-// Open response string — per-instrument value validation is done via
-// superRefine on the responses array (see assessmentSchema / createAssessmentSchema).
-// Legacy SP-2 values are still checked there for backward compatibility.
-const SP2_VALID_RESPONSES = new Set([
-  'quase sempre', 'frequentemente', 'metade do tempo', 'ocasionalmente', 'quase nunca', 'não se aplica',
-  'almost always', 'frequently', 'half the time', 'occasionally', 'almost never', 'does not apply',
-  'always', 'rarely', 'never',
-]);
+// Only registered instruments can be written. Removed licensed instruments
+// (Perfil Sensorial 2, M-CHAT-R) are rejected here with a clear message.
+const supportedInstrumentIdSchema = instrumentIdFormat.superRefine((id, ctx) => {
+  if (!getInstrument(id)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `Instrumento "${id}" não é suportado. Use um destes: ${listInstruments().map((i) => i.id).join(', ')}`,
+    });
+  }
+});
 
 // Nome de pessoa: letras de qualquer alfabeto (com acento), espaço, apóstrofo,
 // hífen e ponto — "Dra. Júlia", "José da S. Lima", "Łucja" são nomes reais.
@@ -101,10 +91,11 @@ const responseItemSchema = z.object({
 }).strict();
 
 /**
- * Build a superRefine validator for a responses array given the instrumentId
- * from the parent payload.  For legacy instruments the SP-2 allow-list is
- * enforced; for non-legacy instruments the instrument's own scale.options are
- * checked (if registered); unknown instruments fall through without error.
+ * Build a superRefine validator for a responses array given the instrumentId.
+ * Registered instruments are checked against their scale (narrowed to the
+ * section's allowedValues when the section restricts the response set, e.g.
+ * ATEC Sociability accepts 0-2, not 0-3). Unregistered instruments are not
+ * value-checked here: their stored answers are never re-scored.
  */
 function buildResponsesRefine(instrumentId: string) {
   return (
@@ -112,40 +103,25 @@ function buildResponsesRefine(instrumentId: string) {
     ctx: z.RefinementCtx,
   ) => {
     const instrument = getInstrument(instrumentId);
-    if (instrument && !instrument.legacy) {
-      // Non-legacy instrument registered in the registry — validate against its scale,
-      // narrowing to the section's allowedValues when the item belongs to a section
-      // that restricts the response set (e.g. ATEC Sociability accepts 0-2, not 0-3).
-      const scaleValues = instrument.scale.options.map((o) => o.value);
-      responses.forEach((r, idx) => {
-        const section = instrument.sections.find((s) => s.itemIds.includes(r.itemId));
-        const validValues = section?.allowedValues ?? scaleValues;
-        if (!validValues.includes(r.response)) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            path: [idx, 'response'],
-            message: `Invalid response value "${r.response}" for instrument "${instrumentId}"${section ? ` section "${section.key}"` : ''}. Valid values: ${validValues.join(', ')}`,
-          });
-        }
-      });
-    } else if (instrument?.legacy || !instrument) {
-      // Legacy SP-2 instruments (or unknown instruments) — use the SP-2 allow-list.
-      responses.forEach((r, idx) => {
-        if (!SP2_VALID_RESPONSES.has(r.response)) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            path: [idx, 'response'],
-            message: `Response must be one of: quase sempre, frequentemente, metade do tempo, ocasionalmente, quase nunca, não se aplica`,
-          });
-        }
-      });
-    }
+    if (!instrument) return;
+    const scaleValues = instrument.scale.options.map((o) => o.value);
+    responses.forEach((r, idx) => {
+      const section = instrument.sections.find((s) => s.itemIds.includes(r.itemId));
+      const validValues = section?.allowedValues ?? scaleValues;
+      if (!validValues.includes(r.response)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [idx, 'response'],
+          message: `Invalid response value "${r.response}" for instrument "${instrumentId}"${section ? ` section "${section.key}"` : ''}. Valid values: ${validValues.join(', ')}`,
+        });
+      }
+    });
   };
 }
 
 // Section comment validation.
-// Section key is an open string so non-SP-2 instruments can send their own
-// section keys without being rejected at the Zod layer.  Instrument-level key
+// Section key is an open string so instruments can send their own section keys
+// without being rejected at the Zod layer.  Instrument-level key
 // validation (against instrument.sections[].key) is the responsibility of the
 // service layer.
 const sectionCommentSchema = z.object({
@@ -168,37 +144,9 @@ const rawScoresSchema = z.object({
   attentionResponses: z.number().int().min(10).max(50)           // 10 items × 1-5 (excluding 86)
 }).strict();
 
-// Main assessment schema
-export const assessmentSchema = z.object({
-  instrumentId: instrumentIdSchema,
-  child: childSchema,
-  examiner: examinerSchema.optional(),
-  caregiver: caregiverSchema.optional(),
-  responses: z.array(responseItemSchema)
-    .min(1, 'At least one response is required')
-    .max(200, 'Cannot have more than 200 responses')
-    .refine((responses) => {
-      // Check for duplicate item IDs
-      const itemIds = responses.map(r => r.itemId);
-      const uniqueIds = new Set(itemIds);
-      return uniqueIds.size === itemIds.length;
-    }, 'Duplicate item IDs are not allowed'),
-
-  // rawScores are only validated against legacy ranges for the Criança 3-14
-  // instrument; for other instruments any provided scores are accepted and
-  // scoring is deferred to the frontend.
-  rawScores: rawScoresSchema.optional(),
-
-  sectionComments: z.array(sectionCommentSchema)
-    .max(20, 'Cannot have more than 20 section comments')
-    .optional()
-}).strict().superRefine((data, ctx) => {
-  buildResponsesRefine(data.instrumentId)(data.responses, ctx);
-});
-
-// Simplified schema for creating assessments (auto-calculate scores)
+// Schema for creating assessments (scores are computed by the instrument's strategy)
 export const createAssessmentSchema = z.object({
-  instrumentId: instrumentIdSchema,
+  instrumentId: supportedInstrumentIdSchema,
   child: childSchema,
   examiner: examinerSchema.optional(),
   caregiver: caregiverSchema.optional(),
@@ -214,8 +162,6 @@ export const createAssessmentSchema = z.object({
   sectionComments: z.array(sectionCommentSchema)
     .max(20, 'Cannot have more than 20 section comments')
     .optional(),
-
-  parentAssessmentId: z.string().uuid('Parent assessment ID must be a valid UUID').optional(),
 }).strict().superRefine((data, ctx) => {
   buildResponsesRefine(data.instrumentId)(data.responses, ctx);
 });
@@ -225,7 +171,7 @@ export const createAssessmentSchema = z.object({
 // .partial()/.strict() are available. Response-value validation during updates
 // is handled in the service layer.
 const assessmentObjectShape = z.object({
-  instrumentId: instrumentIdSchema,
+  instrumentId: supportedInstrumentIdSchema,
   child: childSchema,
   examiner: examinerSchema.optional(),
   caregiver: caregiverSchema.optional(),
@@ -243,9 +189,10 @@ const assessmentObjectShape = z.object({
     .optional(),
 });
 export const updateAssessmentSchema = assessmentObjectShape.partial().strict().superRefine((data, ctx) => {
-  if (data.responses && data.responses.length > 0) {
-    const instrumentId = data.instrumentId ?? LEGACY_INSTRUMENT_ID;
-    buildResponsesRefine(instrumentId)(data.responses, ctx);
+  // Without instrumentId the stored instrument is unknown here; the service
+  // layer decides what the stored answers are scored against.
+  if (data.responses && data.responses.length > 0 && data.instrumentId) {
+    buildResponsesRefine(data.instrumentId)(data.responses, ctx);
   }
 });
 
@@ -296,77 +243,6 @@ export const assessmentQuerySchema = z.object({
 }, 'Date from must be before or equal to date to');
 
 // Type exports
-export type AssessmentPayload = z.infer<typeof assessmentSchema>;
 export type CreateAssessmentPayload = z.infer<typeof createAssessmentSchema>;
 export type UpdateAssessmentPayload = z.infer<typeof updateAssessmentSchema>;
 export type AssessmentQuery = z.infer<typeof assessmentQuerySchema>;
-
-
-// Validation helper functions.
-// The 3-14 age range only applies to the legacy Criança 3-14 instrument.
-// Other instruments (e.g. Criança Pequena 7-36 meses) accept any non-future
-// birth date and defer age-appropriateness to the frontend.
-export const validateChildAge = (birthDate: string, instrumentId?: string): number => {
-  const birth = new Date(birthDate + 'T12:00:00Z');
-  const today = new Date();
-  const age = calculateAgeUTC(birthDate);
-
-  if (birth > today) {
-    throw new ValidationError('Birth date cannot be in the future');
-  }
-
-  if (isLegacyInstrument(instrumentId) && (age < 3 || age > 14)) {
-    throw new ValidationError(`Child age ${age} is outside the valid range (3-14 years)`);
-  }
-
-  return age;
-};
-
-export const validateRequiredResponses = (responses: Array<{ itemId: number, response: string }>, instrumentId?: string): void => {
-  // Section minimums below are specific to the Criança 3-14 form and
-  // meaningless for other instruments (which have their own item IDs).
-  if (!isLegacyInstrument(instrumentId)) {
-    return;
-  }
-
-  const itemCounts = {
-    auditoryProcessing: 0,
-    visualProcessing: 0,
-    tactileProcessing: 0,
-    movementProcessing: 0,
-    bodyPositionProcessing: 0,
-    oralSensitivityProcessing: 0,
-    behavioralResponses: 0,
-    socialEmotionalResponses: 0,
-    attentionResponses: 0
-  };
-  
-  // Count items per section based on 86-item structure
-  responses.forEach(response => {
-    if (response.itemId >= 1 && response.itemId <= 8) itemCounts.auditoryProcessing++;
-    else if (response.itemId >= 9 && response.itemId <= 14) itemCounts.visualProcessing++; // excluding 15
-    else if (response.itemId >= 16 && response.itemId <= 26) itemCounts.tactileProcessing++;
-    else if (response.itemId >= 27 && response.itemId <= 34) itemCounts.movementProcessing++;
-    else if (response.itemId >= 35 && response.itemId <= 42) itemCounts.bodyPositionProcessing++;
-    else if (response.itemId >= 43 && response.itemId <= 52) itemCounts.oralSensitivityProcessing++;
-    else if (response.itemId >= 53 && response.itemId <= 61) itemCounts.behavioralResponses++;
-    else if (response.itemId >= 62 && response.itemId <= 75) itemCounts.socialEmotionalResponses++;
-    else if (response.itemId >= 76 && response.itemId <= 85) itemCounts.attentionResponses++; // excluding 86
-  });
-  
-  // Check minimum requirements (at least 50% of items per section)
-  const errors: string[] = [];
-  if (itemCounts.auditoryProcessing < 4) errors.push('Auditory Processing section needs at least 4 responses');
-  if (itemCounts.visualProcessing < 3) errors.push('Visual Processing section needs at least 3 responses');
-  if (itemCounts.tactileProcessing < 6) errors.push('Tactile Processing section needs at least 6 responses');
-  if (itemCounts.movementProcessing < 4) errors.push('Movement Processing section needs at least 4 responses');
-  if (itemCounts.bodyPositionProcessing < 4) errors.push('Body Position Processing section needs at least 4 responses');
-  if (itemCounts.oralSensitivityProcessing < 5) errors.push('Oral Sensitivity Processing section needs at least 5 responses');
-  if (itemCounts.behavioralResponses < 5) errors.push('Behavioral Responses section needs at least 5 responses');
-  if (itemCounts.socialEmotionalResponses < 7) errors.push('Social Emotional Responses section needs at least 7 responses');
-  if (itemCounts.attentionResponses < 5) errors.push('Attention Responses section needs at least 5 responses');
-  
-  if (errors.length > 0) {
-    throw new ValidationError('Insufficient responses for valid assessment', { errors });
-  }
-};

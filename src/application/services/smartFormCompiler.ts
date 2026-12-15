@@ -16,6 +16,7 @@ import {
   SmartFormField,
   SmartFormScaleGroup,
   SmartFormSchema,
+  toKnownInstrumentId,
 } from '../../domain/entities/SmartFormTemplate';
 
 export const COMPILER_VERSION = 2;
@@ -26,11 +27,9 @@ const MIN_SCALE_GROUP_SIZE = 3;
 
 /** Item-id offsets of instruments whose answers Vela stores in sensory_responses. */
 export const INSTRUMENT_ITEM_ID_BASE: Record<KnownInstrumentId, number> = {
-  'mchat-r': 3000,
   atec: 2000,
 };
 export const INSTRUMENT_ITEM_COUNT: Record<KnownInstrumentId, number> = {
-  'mchat-r': 20,
   atec: 77,
 };
 
@@ -122,7 +121,7 @@ Regras para "audience":
 
 Regras para "autoValue": "today" somente para data do teste/da avaliação/do preenchimento/de hoje. Caso contrário null.
 
-Regras para "instrumentRef": somente se o formulário for claramente o M-CHAT-R (20 perguntas sim/não sobre crianças pequenas) ou o ATEC (Autism Treatment Evaluation Checklist, 77 itens em 4 subescalas). Informe {"instrumentId": "mchat-r" | "atec", "itemNumber": n}, onde n é o número do item no instrumento (no ATEC numere de 1 a 77 continuamente pelas 4 subescalas). Caso contrário null.
+Regras para "instrumentRef": somente se o formulário for claramente o ATEC (Autism Treatment Evaluation Checklist, 77 itens em 4 subescalas). Informe {"instrumentId": "atec", "itemNumber": n}, onde n é o número do item no instrumento (numere de 1 a 77 continuamente pelas 4 subescalas). Caso contrário null.
 
 Para cada grupo de escala ("scaleGroups") recebido, escreva:
 - "intro": 1–2 frases simples explicando como responder esse bloco de perguntas.
@@ -136,7 +135,7 @@ Para cada seção ("sections") recebida, escreva o que a guia do Vela diz em vol
 
 Responda SOMENTE com JSON válido (sem markdown):
 {
-  "knownInstrument": null | "mchat-r" | "atec",
+  "knownInstrument": null | "atec",
   "fields": [{ "id": "…", "plainQuestion": "…", "example": "Ex.: …" | null, "audience": "caregiver" | "professional" | "office", "autoValue": "today" | null, "instrumentRef": null | { "instrumentId": "…", "itemNumber": 1 } }],
   "scaleGroups": [{ "id": "…", "intro": "…", "options": [{ "value": "…", "plainLabel": "…", "hint": "…", "level": 5 }] }],
   "sections": [{ "id": "…", "intro": "…", "reactionHigh": "…" | null, "reactionLow": "…" | null }]
@@ -242,7 +241,7 @@ export function applyCompileChunk(schema: SmartFormSchema, raw: unknown, chunkSi
   const updates = new Map<string, z.infer<typeof compiledFieldSchema>>();
   const groupUpdates = new Map<string, z.infer<typeof compiledGroupSchema>>();
   const sectionGuides = new Map<string, z.infer<typeof compiledSectionSchema>>();
-  let knownInstrument = schema.knownInstrument ?? null;
+  let knownInstrument = toKnownInstrumentId(schema.knownInstrument);
 
   if (parsed.success) {
     for (const f of parsed.data.fields) {
@@ -257,7 +256,7 @@ export function applyCompileChunk(schema: SmartFormSchema, raw: unknown, chunkSi
       const r = compiledSectionSchema.safeParse(s);
       if (r.success) sectionGuides.set(r.data.id, r.data);
     }
-    if (parsed.data.knownInstrument) knownInstrument = parsed.data.knownInstrument;
+    if (parsed.data.knownInstrument) knownInstrument = toKnownInstrumentId(parsed.data.knownInstrument);
   }
 
   const sections = schema.sections.map((sec) => ({
@@ -320,7 +319,7 @@ export function isCompilePending(schema: SmartFormSchema | null | undefined): bo
 
 /**
  * Maps a stored instrument response onto a paper field's answer.
- * M-CHAT-R stores 'sim'/'nao'; ATEC stores '0'..'3' (option index in paper order).
+ * ATEC stores '0'..'3' (option index in paper order).
  */
 export function mapInstrumentResponse(
   field: SmartFormField,
@@ -328,18 +327,6 @@ export function mapInstrumentResponse(
   response: string,
 ): string | boolean | null {
   const r = normalize(response);
-  if (instrumentId === 'mchat-r') {
-    const yes = r === 'sim' || r === 'yes';
-    const no = r === 'nao' || r === 'no';
-    if (!yes && !no) return null;
-    if (field.type === 'boolean') return yes;
-    if (field.type === 'single_choice' && field.options) {
-      const want = yes ? ['sim', 'yes'] : ['nao', 'no'];
-      const opt = field.options.find((o) => want.some((w) => normalize(o.label).startsWith(w)));
-      return opt ? opt.value : null;
-    }
-    return null;
-  }
   const idx = Number.parseInt(r, 10);
   if (field.type === 'single_choice' && field.options && Number.isInteger(idx) && idx >= 0 && idx < field.options.length) {
     return field.options[idx].value;

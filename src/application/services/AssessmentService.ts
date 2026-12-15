@@ -1,11 +1,10 @@
 import type { PoolClient } from 'pg';
-import { Assessment, DEFAULT_INSTRUMENT_ID } from '../../domain/entities/Assessment';
+import { Assessment } from '../../domain/entities/Assessment';
 import { Response } from '../../domain/entities/Response';
 import { AssessmentRepository, AssessmentQueryOptions, PaginatedResult } from '../../domain/repositories/AssessmentRepository';
 import { ResponseRepository } from '../../domain/repositories/ResponseRepository';
 import {
   AuthorizationError,
-  NotFoundError,
   ValidationError
 } from '../../infrastructure/utils/errors/CustomErrors';
 import { v7 as uuidv7 } from 'uuid';
@@ -19,8 +18,9 @@ import logger from '../../infrastructure/utils/logger';
 import { getInstrument } from '../../instruments/index';
 import { assertChildOwned, resolveChildOwner } from './childAccess';
 
-// Zero values for the 9 SP-2 raw-score columns; used when persisting a new-
-// instrument assessment so the INSERT still satisfies the schema.
+// The nine raw-score columns predate the instrument registry (they were the
+// Perfil Sensorial 2 section totals). Instruments that do not use them persist
+// zeros so the INSERT still satisfies the schema; their scores live in scores_json.
 const ZERO_RAW_SCORES = {
   auditoryProcessing: 0,
   visualProcessing: 0,
@@ -34,19 +34,11 @@ const ZERO_RAW_SCORES = {
 } as const;
 
 type Answers = Array<{ itemId: number; response: string }>;
-type Sp2RawScores = { -readonly [K in keyof typeof ZERO_RAW_SCORES]: number };
 
-// O SP-2 guarda as nove pontuações brutas em colunas. Elas saem sempre das
-// respostas, por esta única função — nunca do que o cliente mandou.
-function sp2RawScores(answers: Answers): Sp2RawScores {
-  const sp2 = getInstrument(DEFAULT_INSTRUMENT_ID)!;
-  const { scores_json } = sp2.scoringStrategy(new Map(answers.map(a => [a.itemId, a.response])), sp2);
-  const { sectionScores, invalidResponses } = scores_json as { sectionScores: Sp2RawScores; invalidResponses: string[] };
-  if (invalidResponses.length > 0) {
-    throw new ValidationError('Respostas inválidas', { invalidResponses });
-  }
-  return sectionScores;
-}
+// Assessments whose instrument is no longer registered (removed licensed
+// instruments) are kept as stored: readable and deletable, never re-scored.
+const REMOVED_INSTRUMENT_MESSAGE = (id: string) =>
+  `Instrumento "${id}" foi descontinuado: a avaliação pode ser consultada, mas não recebe novas respostas`;
 
 function assertDelegatedChildScope(childId: string | undefined): void {
   const { restrictedToChildId } = currentScope();
@@ -122,7 +114,7 @@ export class AssessmentService {
   }
 
   async createAssessment(assessmentData: {
-    instrumentId?: string;
+    instrumentId: string;
     child: {
       id?: string;
       name: string;
@@ -141,11 +133,15 @@ export class AssessmentService {
       relationship: string;
       contact?: string;
     };
-    parentAssessmentId?: string;
     responses: Answers;
     sectionComments?: Array<{ section: string, comments: string }>;
   }, userId: string): Promise<Assessment> {
     logger.info(`[AssessmentService] Creating new assessment for user ${userId}`);
+    // Checked before any write: a removed or unknown instrument must not leave a child behind.
+    const instrument = getInstrument(assessmentData.instrumentId);
+    if (!instrument) {
+      throw new ValidationError(`Instrumento "${assessmentData.instrumentId}" não é suportado`);
+    }
     assertDelegatedChildScope(assessmentData.child.id);
 
     let childId: string;
@@ -165,48 +161,6 @@ export class AssessmentService {
       const assessmentId = uuidv7();
       logger.debug(`[AssessmentService] Generated assessment id: ${assessmentId}`);
 
-      const instrumentId = assessmentData.instrumentId ?? DEFAULT_INSTRUMENT_ID;
-
-      // Validate parent assessment linkage before persisting
-      if (assessmentData.parentAssessmentId) {
-        const parent = await this.assessmentRepository.findById(assessmentData.parentAssessmentId, userId);
-        if (!parent) {
-          throw new NotFoundError('Avaliação pai', assessmentData.parentAssessmentId);
-        }
-        if (parent.getInstrumentId() !== 'mchat-r') {
-          throw new ValidationError('parentAssessmentId deve referenciar uma avaliação M-CHAT-R');
-        }
-        const parentScores = parent.getScoresJson() as { risk?: string } | null;
-        if (!parentScores || parentScores.risk !== 'medio') {
-          throw new ValidationError('Entrevista de acompanhamento só é aplicável para risco médio');
-        }
-        if (instrumentId !== 'mchat-rf-followup') {
-          throw new ValidationError('Instrumento deve ser mchat-rf-followup quando parentAssessmentId é fornecido');
-        }
-        if (parent.getChildId() && parent.getChildId() !== childId) {
-          throw new ValidationError('Avaliação de acompanhamento deve referenciar a mesma criança da avaliação pai');
-        }
-        // A entrevista cobre exatamente os itens que falharam na triagem: sem
-        // um probe, o item some da contagem e o risco final sai subestimado.
-        const parentFailed = (parentScores as { failedItemIds?: unknown }).failedItemIds;
-        if (Array.isArray(parentFailed) && parentFailed.length > 0) {
-          const expected = new Set(parentFailed.map((id: number) => id - 3000 + 4000));
-          const sent = new Set(assessmentData.responses.map(r => r.itemId));
-          const missing = [...expected].filter(id => !sent.has(id)).map(id => id - 4000);
-          const extra = [...sent].filter(id => !expected.has(id)).map(id => id - 4000);
-          if (missing.length > 0 || extra.length > 0) {
-            throw new ValidationError(
-              'A entrevista de acompanhamento deve responder exatamente os itens que falharam na triagem'
-                + (missing.length ? ` (faltam: ${missing.join(', ')})` : '')
-                + (extra.length ? ` (não aplicáveis: ${extra.join(', ')})` : '')
-            );
-          }
-        }
-      }
-
-    const instrument = getInstrument(instrumentId);
-    const isLegacy = !instrument || instrument.legacy === true;
-
     // Wrap all writes (examiner, caregiver, assessment, responses, comments) in a single transaction
     const savedAssessment = await this.withTransaction(async (client) => {
       let examinerId = null;
@@ -221,10 +175,11 @@ export class AssessmentService {
         logger.debug(`[AssessmentService] Caregiver id: ${caregiverId}`);
       }
 
-      const scoringResult = isLegacy
-        ? null
-        : instrument.scoringStrategy(new Map(assessmentData.responses.map(r => [r.itemId, r.response])), instrument);
-      const raw = isLegacy ? sp2RawScores(assessmentData.responses) : ZERO_RAW_SCORES;
+      const scoringResult = instrument.scoringStrategy(
+        new Map(assessmentData.responses.map(r => [r.itemId, r.response])),
+        instrument,
+      );
+      const raw = ZERO_RAW_SCORES;
       const assessment = new Assessment(
         childId,
         examinerId,
@@ -242,15 +197,9 @@ export class AssessmentService {
         assessmentId,
         undefined,
         undefined,
-        instrumentId
+        assessmentData.instrumentId
       );
-      if (scoringResult) {
-        assessment.setScoresJson(scoringResult.scores_json);
-      }
-
-      if (assessmentData.parentAssessmentId) {
-        assessment.setParentAssessmentId(assessmentData.parentAssessmentId);
-      }
+      assessment.setScoresJson(scoringResult.scores_json);
 
       logger.debug(`[AssessmentService] Saving assessment ${assessmentId} for user ${ownerUserId}`);
       const created = await this.assessmentRepository.save(assessment, ownerUserId, client);
@@ -316,6 +265,18 @@ export class AssessmentService {
 
     logger.debug(`[AssessmentService] Assessment found, processing update data`);
 
+    // Checked before any write, so a rejected update leaves no child or examiner changes behind.
+    const updatedInstrumentId = assessmentData.instrumentId ?? existingAssessment.getInstrumentId();
+    const updatedInstrument = getInstrument(updatedInstrumentId);
+    if (!updatedInstrument) {
+      if (assessmentData.instrumentId !== undefined) {
+        throw new ValidationError(`Instrumento "${assessmentData.instrumentId}" não é suportado`);
+      }
+      if (assessmentData.responses !== undefined) {
+        throw new ValidationError(REMOVED_INSTRUMENT_MESSAGE(updatedInstrumentId));
+      }
+    }
+
     // Update child data if provided
     let childId = existingAssessment.getChildId();
     if (assessmentData.child) {
@@ -331,10 +292,6 @@ export class AssessmentService {
         logger.debug(`[AssessmentService] Updated child id: ${childId}`);
       }
     }
-
-    const updatedInstrumentId = assessmentData.instrumentId ?? existingAssessment.getInstrumentId();
-    const updatedInstrument = getInstrument(updatedInstrumentId);
-    const updatedIsLegacy = !updatedInstrument || updatedInstrument.legacy === true;
 
     // Wrap all writes in a single transaction
     return this.withTransaction(async (client) => {
@@ -375,22 +332,8 @@ export class AssessmentService {
         assessmentData.instrumentId ?? existingAssessment.getInstrumentId()
       );
 
-      if (updatedIsLegacy) {
-        // Respostas ausentes mantêm as pontuações; `[]` as zera.
-        if (assessmentData.responses !== undefined) {
-          const raw = sp2RawScores(assessmentData.responses);
-          updatedAssessment.setAuditoryProcessingRawScore(raw.auditoryProcessing);
-          updatedAssessment.setVisualProcessingRawScore(raw.visualProcessing);
-          updatedAssessment.setTactileProcessingRawScore(raw.tactileProcessing);
-          updatedAssessment.setMovementProcessingRawScore(raw.movementProcessing);
-          updatedAssessment.setBodyPositionProcessingRawScore(raw.bodyPositionProcessing);
-          updatedAssessment.setOralSensitivityProcessingRawScore(raw.oralSensitivityProcessing);
-          updatedAssessment.setBehavioralResponsesRawScore(raw.behavioralResponses);
-          updatedAssessment.setSocialEmotionalResponsesRawScore(raw.socialEmotionalResponses);
-          updatedAssessment.setAttentionResponsesRawScore(raw.attentionResponses);
-        }
-      } else {
-        // New instrument path — re-compute scores from the incoming or existing responses.
+      if (updatedInstrument) {
+        // Re-compute scores from the incoming or existing responses.
         const responsesToScore = assessmentData.responses && assessmentData.responses.length > 0
           ? assessmentData.responses
           : await this.responseRepository.findByAssessmentId(id, userId).then(rs => rs.map(r => ({ itemId: r.getItemId(), response: r.getResponse() })));
@@ -478,11 +421,9 @@ export class AssessmentService {
 
     const reportInstrumentId = assessment.getInstrumentId();
     const reportInstrument = getInstrument(reportInstrumentId);
-    const reportIsLegacy = !reportInstrument || reportInstrument.legacy === true;
-
     let report: Record<string, unknown>;
-    if (reportIsLegacy) {
-      // Legacy SP-2 report shape — preserve existing field names for backward compatibility.
+    if (!reportInstrument) {
+      // Removed instrument: report the stored raw columns as they were saved, without re-scoring.
       report = {
         assessmentId: assessment.getId(),
         instrumentId: reportInstrumentId,

@@ -99,7 +99,7 @@ function makePool(
           id: 'evt-002',
           type: 'assessment',
           occurred_at: '2025-04-15T09:00:00.000Z',
-          title: 'mchat-r',
+          title: 'atec',
           subtitle: null,
           total_count: '2',
         },
