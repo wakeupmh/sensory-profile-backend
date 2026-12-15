@@ -115,15 +115,16 @@ export class BehaviorInsightsService {
         [userId, childId, periodStart],
       ),
       // jsonb_array_elements_text só recebe arrays: qualquer outro formato vira [].
+      // COLLATE "C": a grafia escolhida ("Luz baixa" x "luz baixa") não depende do idioma do banco.
       this.pool.query(
-        `SELECT MIN(btrim(h)) AS value, COUNT(*)::int AS cnt
+        `SELECT MIN(btrim(h) COLLATE "C") AS value, COUNT(*)::int AS cnt
          FROM daily_logs
          CROSS JOIN LATERAL jsonb_array_elements_text(
            CASE WHEN jsonb_typeof(data->'helped') = 'array' THEN data->'helped' ELSE '[]'::jsonb END
          ) AS h
          WHERE user_id = $1 AND child_id = $2 AND log_type = 'abc' AND occurred_at >= $3
            AND btrim(h) <> ''
-         GROUP BY lower(btrim(h)) ORDER BY cnt DESC, value ASC LIMIT 5`,
+         GROUP BY lower(btrim(h)) ORDER BY cnt DESC, MIN(btrim(h) COLLATE "C") ASC LIMIT 5`,
         [userId, childId, periodStart],
       ),
     ]);
