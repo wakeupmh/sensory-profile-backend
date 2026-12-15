@@ -15,6 +15,8 @@ const abcDataSchema = z.object({
   consequence: z.string().trim().min(1, 'Consequência é obrigatória').max(500),
   intensity: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]).optional(),
   durationMinutes: z.number().int().positive().max(1440).optional(),
+  // O que ajudou a acalmar (estratégias do perfil ou texto livre), anotado no fim da crise.
+  helped: z.array(z.string().trim().min(1).max(200)).max(10).optional(),
   location: z.string().trim().max(200).optional(),
 });
 

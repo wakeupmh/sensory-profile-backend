@@ -310,3 +310,27 @@ describe('listFiltersSchema — optional filters', () => {
     expect(result.success).toBe(false);
   });
 });
+
+describe('createLogSchema — crisis duration and what helped', () => {
+  test('abc log accepts durationMinutes and helped', () => {
+    const result = createLogSchema.safeParse(
+      makeCreatePayload({
+        data: { antecedent: 'x', behavior: 'Crise', consequence: 'y', durationMinutes: 12, helped: ['Luz baixa', 'Cobertor'] },
+      }),
+    );
+    expect(result.success).toBe(true);
+  });
+
+  test('helped must be a short list of non-empty strings', () => {
+    const base = { antecedent: 'x', behavior: 'Crise', consequence: 'y' };
+    expect(createLogSchema.safeParse(makeCreatePayload({ data: { ...base, helped: ['  '] } })).success).toBe(false);
+    expect(createLogSchema.safeParse(makeCreatePayload({ data: { ...base, helped: [1] } })).success).toBe(false);
+    expect(createLogSchema.safeParse(makeCreatePayload({ data: { ...base, helped: Array(11).fill('a') } })).success).toBe(false);
+    expect(createLogSchema.safeParse(makeCreatePayload({ data: { ...base, helped: ['a'.repeat(201)] } })).success).toBe(false);
+  });
+
+  test('update with logType abc validates helped too', () => {
+    const data = { antecedent: 'x', behavior: 'Crise', consequence: 'y', helped: [''] };
+    expect(updateLogSchema.safeParse({ logType: 'abc', data }).success).toBe(false);
+  });
+});
