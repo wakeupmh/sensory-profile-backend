@@ -1,9 +1,12 @@
-import { SmartFormField, SmartFormSchema } from '../../../domain/entities/SmartFormTemplate';
+import { SmartFormField, SmartFormFieldWidget, SmartFormSchema } from '../../../domain/entities/SmartFormTemplate';
 import {
+  COMPILER_SYSTEM_PROMPT,
   applyCompileChunk,
   assignScaleGroups,
   buildCompileUserMessage,
+  isWidgetCompatible,
   mapInstrumentResponse,
+  sanitizeWidgetUnit,
   startCompile,
 } from '../smartFormCompiler';
 
@@ -185,5 +188,156 @@ describe('mapInstrumentResponse', () => {
     const f = item('x', 'x');
     expect(mapInstrumentResponse(f, 'atec', '2')).toBe('o2');
     expect(mapInstrumentResponse(f, 'atec', '9')).toBeNull();
+  });
+});
+
+describe('widget choice', () => {
+  // One field per type/option shape, so each sanitize rule has a concrete case.
+  const widgetSchema = (): SmartFormSchema => ({
+    sections: [
+      {
+        id: 'sec_w',
+        title: 'Rotina',
+        fields: [
+          { id: 'texto', label: 'Texto curto', type: 'text' },
+          { id: 'longo', label: 'Conte mais', type: 'textarea' },
+          { id: 'bool', label: 'Aceita?', type: 'boolean' },
+          { id: 'data', label: 'Data', type: 'date' },
+          { id: 'sim_nao', label: 'Dorme bem?', type: 'single_choice', options: [{ value: 's', label: 'Sim' }, { value: 'n', label: 'Não' }] },
+          { id: 'tres', label: 'Escolha', type: 'single_choice', options: ['a', 'b', 'c'].map((v) => ({ value: v, label: v })) },
+          { id: 'multi', label: 'Marque', type: 'multi_choice', options: ['a', 'b'].map((v) => ({ value: v, label: v })) },
+          { id: 'assinatura', label: 'Assinatura', type: 'signature' },
+          { id: 'escala', label: 'Intensidade', type: 'scale' },
+          { id: 'grupo_a', label: 'Item A', type: 'single_choice', options: ['x', 'y', 'z'].map((v) => ({ value: v, label: v })), scaleGroupId: 'sg_1' },
+          { id: 'grupo_b', label: 'Item B', type: 'single_choice', options: ['x', 'y', 'z'].map((v) => ({ value: v, label: v })), scaleGroupId: 'sg_1' },
+          { id: 'grupo_c', label: 'Item C', type: 'single_choice', options: ['x', 'y', 'z'].map((v) => ({ value: v, label: v })), scaleGroupId: 'sg_1' },
+        ],
+      },
+    ],
+    scaleGroups: [{ id: 'sg_1', options: [{ value: 'x', plainLabel: 'X' }] }],
+  });
+
+  const applyWidgets = (fields: Array<Record<string, unknown>>) => {
+    const s = startCompile(widgetSchema());
+    return applyCompileChunk(s, { fields }, 50).sections[0].fields;
+  };
+  const byId = (fields: SmartFormField[], id: string) => fields.find((f) => f.id === id)!;
+
+  it('the prompt asks for the widget catalog and the JSON shape', () => {
+    for (const w of ['chips', 'tide', 'time', 'number', 'yesno', 'date', 'longtext']) {
+      expect(COMPILER_SYSTEM_PROMPT).toContain(`"${w}"`);
+    }
+    expect(COMPILER_SYSTEM_PROMPT).toContain('"widgetUnit"');
+  });
+
+  it('the user message tells the model which fields belong to a scale', () => {
+    const msg = buildCompileUserMessage(assignScaleGroups(widgetSchema()), 0, 50);
+    expect(msg).toContain('"id":"grupo_a","section":"Rotina","printed":"Item A","type":"single_choice","options":["x","y","z"],"scale":true');
+    expect(msg).toContain('"id":"texto","section":"Rotina","printed":"Texto curto","type":"text","scale":false');
+  });
+
+  it('keeps a valid widget on fields of the matching type, with a trimmed unit only for number', () => {
+    expect(byId(applyWidgets([{ id: 'texto', widget: 'time', widgetUnit: 'horas' }]), 'texto')).toMatchObject({ widget: 'time', widgetUnit: null });
+    expect(byId(applyWidgets([{ id: 'texto', widget: 'number', widgetUnit: ' horas ' }]), 'texto')).toMatchObject({ widget: 'number', widgetUnit: 'horas' });
+    expect(byId(applyWidgets([{ id: 'sim_nao', widget: 'yesno' }]), 'sim_nao')).toMatchObject({ widget: 'yesno', widgetUnit: null });
+    expect(byId(applyWidgets([{ id: 'data', widget: 'date' }]), 'data')).toMatchObject({ widget: 'date' });
+    expect(byId(applyWidgets([{ id: 'longo', widget: 'longtext' }]), 'longo')).toMatchObject({ widget: 'longtext' });
+    expect(byId(applyWidgets([{ id: 'tres', widget: 'chips' }]), 'tres')).toMatchObject({ widget: 'chips' });
+    expect(byId(applyWidgets([{ id: 'grupo_a', widget: 'tide' }]), 'grupo_a')).toMatchObject({ widget: 'tide' });
+  });
+
+  it('drops a widgetUnit longer than 20 characters even for number', () => {
+    expect(byId(applyWidgets([{ id: 'texto', widget: 'number', widgetUnit: 'x'.repeat(21) }]), 'texto')).toMatchObject({ widget: 'number', widgetUnit: null });
+  });
+
+  it('drops a widget that does not fit the field type', () => {
+    const fields = applyWidgets([
+      { id: 'bool', widget: 'number', widgetUnit: 'vezes' },
+      { id: 'texto', widget: 'yesno' },
+      { id: 'data', widget: 'chips' },
+      { id: 'longo', widget: 'date' },
+      { id: 'escala', widget: 'chips' },
+      { id: 'assinatura', widget: 'longtext' },
+    ]);
+    expect(byId(fields, 'bool').widget).toBeNull();
+    expect(byId(fields, 'texto').widget).toBeNull();
+    expect(byId(fields, 'data').widget).toBeNull();
+    expect(byId(fields, 'longo').widget).toBeNull();
+    expect(byId(fields, 'escala').widget).toBeNull();
+    expect(byId(fields, 'assinatura').widget).toBeNull();
+  });
+
+  it('applies the per-type compatibility rules', () => {
+    const single2 = { type: 'single_choice' as const, options: [{ value: 'a', label: 'a' }, { value: 'b', label: 'b' }] };
+    const single3 = { type: 'single_choice' as const, options: ['a', 'b', 'c'].map((v) => ({ value: v, label: v })) };
+    const grouped = { ...single3, scaleGroupId: 'sg_1' };
+    const cases: Array<[SmartFormFieldWidget, Partial<SmartFormField>, boolean]> = [
+      ['time', { type: 'text' }, true],
+      ['time', { type: 'date' }, false],
+      ['number', { type: 'text' }, true],
+      ['number', single2, false],
+      ['yesno', { type: 'boolean' }, true],
+      ['yesno', single2, true],
+      ['yesno', single3, false],
+      ['yesno', { type: 'multi_choice', options: single2.options }, false],
+      ['tide', { type: 'scale' }, true],
+      ['tide', grouped, true],
+      ['tide', single3, false],
+      ['date', { type: 'date' }, true],
+      ['date', { type: 'text' }, true],
+      ['date', { type: 'textarea' }, false],
+      ['longtext', { type: 'text' }, true],
+      ['longtext', { type: 'textarea' }, true],
+      ['longtext', { type: 'boolean' }, false],
+      ['chips', single3, true],
+      ['chips', { type: 'multi_choice', options: single2.options }, true],
+      ['chips', { type: 'text' }, false],
+    ];
+    for (const [widget, field, expected] of cases) {
+      expect({ widget, field: field.type, ok: isWidgetCompatible(widget, { options: undefined, scaleGroupId: null, ...field } as SmartFormField) }).toEqual({
+        widget,
+        field: field.type,
+        ok: expected,
+      });
+    }
+  });
+
+  it('sanitizes widgetUnit: number only, trimmed, at most 20 characters', () => {
+    expect(sanitizeWidgetUnit('number', '  vezes  ')).toBe('vezes');
+    expect(sanitizeWidgetUnit('number', '   ')).toBeNull();
+    expect(sanitizeWidgetUnit('number', 'a'.repeat(20))).toBe('a'.repeat(20));
+    expect(sanitizeWidgetUnit('number', 'a'.repeat(21))).toBeNull();
+    expect(sanitizeWidgetUnit('time', 'horas')).toBeNull();
+    expect(sanitizeWidgetUnit(null, 'horas')).toBeNull();
+    expect(sanitizeWidgetUnit('number', 42 as unknown as string)).toBeNull();
+  });
+
+  it('turns unknown widget names into null without discarding the field plain text', () => {
+    const fields = applyWidgets([{ id: 'texto', plainQuestion: 'Qual o nome?', widget: 'carrossel', widgetUnit: 'x' }]);
+    expect(byId(fields, 'texto')).toMatchObject({ plainQuestion: 'Qual o nome?', widget: null, widgetUnit: null });
+  });
+
+  it('never changes type, label, options or ids', () => {
+    const before = widgetSchema().sections[0].fields;
+    const after = applyWidgets([
+      { id: 'tres', widget: 'chips', type: 'text', label: 'Outro', options: [] },
+      { id: 'sim_nao', widget: 'yesno' },
+    ]);
+    for (const f of before) {
+      const next = byId(after, f.id);
+      expect({ id: next.id, type: next.type, label: next.label, options: next.options }).toEqual({
+        id: f.id,
+        type: f.type,
+        label: f.label,
+        options: f.options,
+      });
+    }
+    expect(byId(after, 'tres').widget).toBe('chips');
+    expect(byId(after, 'sim_nao').widget).toBe('yesno');
+  });
+
+  it('keeps the compile version so existing templates are not recompiled', () => {
+    const s = startCompile(widgetSchema());
+    expect(s.compile?.version).toBe(2);
   });
 });

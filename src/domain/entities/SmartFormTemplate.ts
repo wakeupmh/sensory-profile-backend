@@ -78,7 +78,27 @@ export interface SmartFormField {
   scaleGroupId?: string | null;
   /** Item of a standardized instrument Vela already stores answers for. */
   instrumentRef?: SmartFormInstrumentRef | null;
+  /** Input control the app should show for this question (chosen by the compiler, checked against field.type). */
+  widget?: SmartFormFieldWidget | null;
+  /** Unit shown next to a 'number' widget, e.g. "horas" or "vezes". */
+  widgetUnit?: string | null;
 }
+
+/**
+ * Closed catalog of input controls the compiler may pick for a field. Each one
+ * is only kept when it fits the field's type (see applyCompileChunk).
+ */
+export const SMART_FORM_FIELD_WIDGETS = [
+  'chips',
+  'tide',
+  'time',
+  'number',
+  'yesno',
+  'date',
+  'longtext',
+] as const;
+export type SmartFormFieldWidget = (typeof SMART_FORM_FIELD_WIDGETS)[number];
+export const SMART_FORM_WIDGET_UNIT_MAX_LENGTH = 20;
 
 export const SMART_FORM_FIELD_AUDIENCES = ['caregiver', 'professional', 'office'] as const;
 export type SmartFormFieldAudience = (typeof SMART_FORM_FIELD_AUDIENCES)[number];

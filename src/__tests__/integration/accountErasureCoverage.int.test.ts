@@ -70,6 +70,7 @@ const ERASED_DIRECTLY = new Set([
   'goal_comment_thanks.user_id',
   'care_handoffs.author_user_id',
   'user_profiles.user_id',
+  'calendar_feeds.user_id',
 ]);
 
 /**

@@ -43,6 +43,7 @@ import caregiverCheckInRoutes from './interfaces/http/routes/caregiverCheckInRou
 import reminderDigestRoutes from './interfaces/http/routes/reminderDigestRoutes';
 import retentionCleanupRoutes from './interfaces/http/routes/retentionCleanupRoutes';
 import searchRoutes from './interfaces/http/routes/searchRoutes';
+import { calendarFeedApiRouter, publicCalendarRouter } from './interfaces/http/routes/calendarFeedRoutes';
 import { readinessHandler } from './interfaces/http/readiness';
 import {
   errorHandler,
@@ -177,6 +178,9 @@ export function createApp(dbPool: Pool = pool): express.Express {
   app.use('/api/system/retention-cleanup', retentionCleanupRoutes);
   app.use('/api/search', searchRoutes);
   app.use('/api/me/checkins', caregiverCheckInRoutes);
+  app.use('/api/calendar-feed', calendarFeedApiRouter);
+  // Público (sem sessão): o link .ics que o app de calendário assina.
+  app.use('/calendar', publicCalendarRouter);
 
   // 404 handler for undefined routes
   app.use(notFoundHandler);

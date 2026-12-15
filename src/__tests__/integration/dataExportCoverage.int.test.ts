@@ -22,6 +22,9 @@ const INTENTIONALLY_EXCLUDED = new Set([
   // A professional's "last visited" marker on their dashboard: their own
   // bookkeeping about when they looked, not the family's data.
   'professional_child_views',
+  // Link secreto do feed .ics: é uma credencial de leitura, não dado a
+  // exportar. Os eventos saem da agenda das crianças, que já são exportadas.
+  'calendar_feeds',
 ]);
 
 function extractTablesFromMigrations(): string[] {
