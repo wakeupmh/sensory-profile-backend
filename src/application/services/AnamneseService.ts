@@ -89,7 +89,8 @@ export class AnamneseService {
 
   async getByShareToken(token: string): Promise<Anamnese> {
     const anamnese = await this.repo.findByShareToken(token);
-    if (!anamnese) throw new AnamneseNotFoundError(token);
+    // Sem o token na mensagem: ele é credencial e iria para o log de erro.
+    if (!anamnese) throw new AnamneseNotFoundError();
     return anamnese;
   }
 }

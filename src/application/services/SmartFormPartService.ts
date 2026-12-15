@@ -229,8 +229,13 @@ export class SmartFormPartService {
   }
 
   async getPublic(token: string): Promise<PublicPart> {
+    return (await this.openPublic(token)).page;
+  }
+
+  /** Mesmo que `getPublic`, mais o id do pedido e a criança, para a trilha de acesso. */
+  async openPublic(token: string): Promise<{ page: PublicPart; partId: string; childId: string }> {
     const row = await this.loadByToken(this.pool, token);
-    return {
+    const page: PublicPart = {
       formTitle: row.title,
       childFirstName: await this.childFirstName(row.child_id),
       recipientLabel: row.recipient_label,
@@ -238,6 +243,7 @@ export class SmartFormPartService {
       answered: Boolean(row.answered_at),
       expiresAt: new Date(row.expires_at).toISOString(),
     };
+    return { page, partId: row.id, childId: row.child_id };
   }
 
   /** Validates one answer against its question; undefined means "left blank". */

@@ -54,9 +54,17 @@ export class ReportShareService {
   }
 
   async getSharedSummary(token: string): Promise<ConsolidatedSummary> {
+    return (await this.openSharedSummary(token)).summary;
+  }
+
+  /** Mesmo que `getSharedSummary`, mais o id do compartilhamento e a criança, para a trilha de acesso. */
+  async openSharedSummary(
+    token: string,
+  ): Promise<{ summary: ConsolidatedSummary; shareId: string; childId: string }> {
     const share = await this.repo.findByToken(token);
     if (!share) throw new NotFoundError('Relatório não encontrado');
     if (share.getExpiresAt() < new Date()) throw new GoneError('Link expirado');
-    return this.consolidatedService.getSummary(share.getUserId(), share.getChildId(), share.getPeriodDays());
+    const summary = await this.consolidatedService.getSummary(share.getUserId(), share.getChildId(), share.getPeriodDays());
+    return { summary, shareId: share.getId(), childId: share.getChildId() };
   }
 }

@@ -114,16 +114,16 @@ export class AboutMeService {
   async createShare(
     userId: string,
     childId: string,
-    expiresInDays: number | null,
+    expiresInDays: number,
   ): Promise<AboutShareView & { token: string }> {
     await assertChildOwned(this.db, childId, userId);
     const now = this.now();
-    const expiresAt = expiresInDays ? new Date(now.getTime() + expiresInDays * 86_400_000) : null;
+    const expiresAt = new Date(now.getTime() + expiresInDays * 86_400_000);
     const token = randomUUID();
     const { rows } = await this.db.query(
       `INSERT INTO about_shares (id, user_id, child_id, token, expires_at, created_at)
        VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, child_id, expires_at, created_at`,
-      [uuidv7(), userId, childId, token, expiresAt?.toISOString() ?? null, now.toISOString()],
+      [uuidv7(), userId, childId, token, expiresAt.toISOString(), now.toISOString()],
     );
     return { ...toShare(rows[0]), token };
   }
@@ -149,8 +149,13 @@ export class AboutMeService {
 
   /** Página pública: token desconhecido, revogado ou vencido = não encontrado. */
   async getByToken(token: string): Promise<AboutPage> {
+    return (await this.openByToken(token)).page;
+  }
+
+  /** Mesmo que `getByToken`, mais o id do compartilhamento e a criança, para a trilha de acesso. */
+  async openByToken(token: string): Promise<{ page: AboutPage; shareId: string; childId: string }> {
     const { rows } = await this.db.query(
-      `SELECT child_id, expires_at FROM about_shares WHERE token = $1`,
+      `SELECT id, child_id, expires_at FROM about_shares WHERE token = $1`,
       [token],
     );
     const share = rows[0];
@@ -158,7 +163,8 @@ export class AboutMeService {
     if (share.expires_at && new Date(share.expires_at as string) <= this.now()) {
       throw new NotFoundError('Página');
     }
-    return this.readPage(share.child_id as string);
+    const childId = share.child_id as string;
+    return { page: await this.readPage(childId), shareId: share.id as string, childId };
   }
 
   /** Visão do profissional: o controller já conferiu o compartilhamento ativo. */

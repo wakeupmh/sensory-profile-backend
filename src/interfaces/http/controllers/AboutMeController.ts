@@ -1,11 +1,12 @@
 import { Request, Response } from 'express';
 import { AboutMeService } from '../../../application/services/AboutMeService';
+import { PublicReadRecorder } from '../../../application/services/AccessLogService';
 import { asyncHandler } from '../../../infrastructure/utils/errors/ErrorHandler';
 import { NotFoundError } from '../../../infrastructure/utils/errors/CustomErrors';
 import logger from '../../../infrastructure/utils/logger';
 import { aboutContentSchema, createAboutShareSchema } from '../validations/aboutValidation';
 import { jsonResponse } from '../utils/response';
-import { assertDelegatedChildMatches, assertValidId, requireUserId, UUID_REGEX } from './controllerUtils';
+import { assertDelegatedChildMatches, assertValidId, requireOwnUserId, requireUserId, UUID_REGEX } from './controllerUtils';
 
 /** Dependências mínimas da visão do profissional (evita ciclo de imports). */
 export interface ProfessionalAccessDeps {
@@ -22,7 +23,10 @@ function childParam(req: Request): string {
 }
 
 export class AboutMeController {
-  constructor(private readonly service: AboutMeService) {}
+  constructor(
+    private readonly service: AboutMeService,
+    private readonly publicReads: PublicReadRecorder,
+  ) {}
 
   get = asyncHandler(async (req: Request, res: Response) => {
     const childId = childParam(req);
@@ -44,28 +48,28 @@ export class AboutMeController {
 
   listShares = asyncHandler(async (req: Request, res: Response) => {
     const childId = childParam(req);
-    jsonResponse(res, await this.service.listShares(requireUserId(req), childId));
+    jsonResponse(res, await this.service.listShares(requireOwnUserId(req), childId));
   });
 
   createShare = asyncHandler(async (req: Request, res: Response) => {
     const childId = childParam(req);
     const { expiresInDays } = createAboutShareSchema.parse(req.body ?? {});
-    const userId = requireUserId(req);
+    const userId = requireOwnUserId(req);
     logger.info(`[about.createShare] userId=${userId} childId=${childId}`);
-    jsonResponse(res, await this.service.createShare(userId, childId, expiresInDays ?? null), 201);
+    jsonResponse(res, await this.service.createShare(userId, childId, expiresInDays), 201);
   });
 
   revealToken = asyncHandler(async (req: Request, res: Response) => {
     const childId = childParam(req);
     assertValidId(req.params.id, 'share ID');
-    const token = await this.service.revealToken(requireUserId(req), childId, req.params.id);
+    const token = await this.service.revealToken(requireOwnUserId(req), childId, req.params.id);
     jsonResponse(res, { token });
   });
 
   revokeShare = asyncHandler(async (req: Request, res: Response) => {
     const childId = childParam(req);
     assertValidId(req.params.id, 'share ID');
-    const userId = requireUserId(req);
+    const userId = requireOwnUserId(req);
     logger.info(`[about.revokeShare] userId=${userId} childId=${childId} id=${req.params.id}`);
     await this.service.revokeShare(userId, childId, req.params.id);
     res.status(204).end();
@@ -75,7 +79,8 @@ export class AboutMeController {
   getPublic = asyncHandler(async (req: Request, res: Response) => {
     const { token } = req.params;
     if (!token || !UUID_REGEX.test(token)) throw new NotFoundError('Página');
-    const page = await this.service.getByToken(token);
+    const { page, shareId, childId } = await this.service.openByToken(token);
+    await this.publicReads.recordPublicRead({ resourceType: 'about_shares', resourceId: shareId, childId });
     res.setHeader('Cache-Control', 'no-store');
     jsonResponse(res, page);
   });

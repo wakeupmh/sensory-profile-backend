@@ -3,7 +3,21 @@ import { AccessLogRepository, AccessLogCreateInput, AccessLogListResult } from '
 import logger from '../../infrastructure/utils/logger';
 import { assertChildOwned } from './childAccess';
 
-export class AccessLogService {
+/** O que um controller público precisa para registrar a leitura. */
+export interface PublicReadInput {
+  /** Nome da tabela do compartilhamento (ex.: 'about_shares'). */
+  resourceType: string;
+  /** Id da linha de compartilhamento. NUNCA o token. */
+  resourceId: string;
+  /** Criança da leitura, quando há uma só. Null para anamnese e calendário. */
+  childId: string | null;
+}
+
+export interface PublicReadRecorder {
+  recordPublicRead(input: PublicReadInput): Promise<void>;
+}
+
+export class AccessLogService implements PublicReadRecorder {
   constructor(
     private readonly repo: AccessLogRepository,
     private readonly pool: Pool,
@@ -31,6 +45,32 @@ export class AccessLogService {
         resourceType: input.resourceType,
         resourceId: input.resourceId,
         action: input.action,
+      });
+    }
+  }
+
+  /**
+   * Leitura por link público (sem sessão). Uma linha por leitura bem-sucedida.
+   * Best-effort como `record`, mas com `warn` e sem nada que identifique o
+   * link: nem o token, nem a URL. O id da linha de compartilhamento basta
+   * para reconstituir a leitura.
+   */
+  async recordPublicRead(input: PublicReadInput): Promise<void> {
+    try {
+      await this.repo.record({
+        actorUserId: null,
+        via: 'public_link',
+        childId: input.childId,
+        resourceType: input.resourceType,
+        resourceId: input.resourceId,
+        action: 'read',
+      });
+    } catch (error) {
+      logger.warn('[AccessLogService] leitura pública sem registro de auditoria', {
+        resourceType: input.resourceType,
+        resourceId: input.resourceId,
+        childId: input.childId,
+        error: error instanceof Error ? error.message : String(error),
       });
     }
   }

@@ -72,17 +72,34 @@ export function buildDigestEmail(items: UpcomingReminderItem[]): { subject: stri
   return { subject, body, html };
 }
 
-function buildDigestPush(items: UpcomingReminderItem[]): { title: string; body: string } {
-  const title =
-    items.length === 1
-      ? 'Você tem 1 lembrete próximo'
-      : `Você tem ${items.length} lembretes próximos`;
-  const body = items
-    .slice()
-    .sort((a, b) => a.dueAt.localeCompare(b.dueAt))
-    .map((item) => `${item.title} — ${formatDate(item.dueAt)}`)
-    .join(' · ');
-  return { title, body };
+/**
+ * Push vai para a tela de bloqueio, então é genérico de propósito: sem nome de
+ * criança, remédio, especialidade ou escola. Quem quer o detalhe abre o app ou
+ * lê o e-mail, que vai para a caixa de quem é o dono da conta.
+ */
+export function buildDigestPush(items: UpcomingReminderItem[], now: Date = new Date()): { title: string; body: string } {
+  const count = items.length;
+  const noun = count === 1 ? 'lembrete' : 'lembretes';
+  return {
+    title: 'Vela',
+    body: `Você tem ${count} ${noun} ${whenPhrase(items, now)}.`,
+  };
+}
+
+/** Dia (local) de um item em relação a hoje: 0 = hoje, 1 = amanhã, etc. */
+function dayOffset(iso: string, now: Date): number {
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  const target = new Date(iso);
+  target.setHours(0, 0, 0, 0);
+  return Math.round((target.getTime() - start.getTime()) / (24 * 60 * 60 * 1000));
+}
+
+function whenPhrase(items: UpcomingReminderItem[], now: Date): string {
+  const offsets = items.map((item) => dayOffset(item.dueAt, now));
+  if (offsets.every((d) => d <= 0)) return 'para hoje';
+  if (offsets.every((d) => d === 1)) return 'para amanhã';
+  return 'nos próximos dias';
 }
 
 /**

@@ -73,9 +73,19 @@ const query = jest.fn(async (sql: string, params: unknown[] = []) => {
   throw new Error(`unexpected query: ${sql}`);
 });
 
-const controller = new AboutMeController(new AboutMeService({ query } as never, () => NOW));
+/** Registra as leituras públicas em memória, para o teste conferir o que iria ao banco. */
+const publicReads: Array<{ resourceType: string; resourceId: string; childId: string | null }> = [];
+const recorder = { recordPublicRead: jest.fn(async (input: (typeof publicReads)[number]) => { publicReads.push(input); }) };
+
+const controller = new AboutMeController(new AboutMeService({ query } as never, () => NOW), recorder);
 const app = express();
 app.use(express.json());
+// Simula a delegação: X-Test-Delegated marca a requisição como feita por um
+// cuidador delegado (o middleware real põe effectiveUserId).
+app.use((req, _res, next) => {
+  if (req.header('X-Test-Delegated')) req.effectiveUserId = OWNER;
+  next();
+});
 app.use('/api/about', buildAboutRouter(controller));
 app.use(errorHandler);
 
@@ -85,7 +95,9 @@ const content = { intro: 'Oi, eu sou a Lia', likes: ['Dinossauros'], bothers: ['
 beforeEach(() => {
   page = null;
   shares = [];
+  publicReads.length = 0;
   query.mockClear();
+  recorder.recordPublicRead.mockClear();
 });
 
 describe('/api/about', () => {
@@ -162,5 +174,45 @@ describe('/api/about', () => {
     pro.use(errorHandler);
     expect((await request(pro).get(`/${CHILD}/about`).set('X-Test-User', 'pro-no')).status).toBe(404);
     expect((await request(pro).get(`/${CHILD}/about`).set('X-Test-User', 'pro-ok')).status).toBe(200);
+  });
+  test('leitura pública grava uma linha de auditoria sem token', async () => {
+    await request(app).put(url).set('X-Test-User', OWNER).send(content);
+    const created = await request(app).post(`${url}/shares`).set('X-Test-User', OWNER).send({ expiresInDays: 7 });
+    const { token, id } = created.body.data;
+
+    const pub = await request(app).get(`/api/about/public/${token}`);
+    expect(pub.status).toBe(200);
+    expect(publicReads).toEqual([{ resourceType: 'about_shares', resourceId: id, childId: CHILD }]);
+    expect(JSON.stringify(publicReads)).not.toContain(token);
+  });
+
+  test('leitura pública que falha (404) não grava auditoria', async () => {
+    expect((await request(app).get('/api/about/public/99999999-2222-4333-8444-555555555555')).status).toBe(404);
+    expect(publicReads).toEqual([]);
+  });
+
+  test('expiresInDays: ausente vira 90 dias; null e fora da faixa são recusados', async () => {
+    const created = await request(app).post(`${url}/shares`).set('X-Test-User', OWNER).send({});
+    expect(created.status).toBe(201);
+    const days = (new Date(created.body.data.expiresAt).getTime() - NOW.getTime()) / 86_400_000;
+    expect(Math.round(days)).toBe(90);
+
+    expect((await request(app).post(`${url}/shares`).set('X-Test-User', OWNER).send({ expiresInDays: null })).status).toBe(400);
+    expect((await request(app).post(`${url}/shares`).set('X-Test-User', OWNER).send({ expiresInDays: 0 })).status).toBe(400);
+    expect((await request(app).post(`${url}/shares`).set('X-Test-User', OWNER).send({ expiresInDays: 366 })).status).toBe(400);
+  });
+
+  test('cuidador delegado não cria, lista, revela nem revoga link público (403)', async () => {
+    await request(app).put(url).set('X-Test-User', OWNER).send(content);
+    const created = await request(app).post(`${url}/shares`).set('X-Test-User', OWNER).send({ expiresInDays: 7 });
+    const { id } = created.body.data;
+    const as = (r: request.Test) => r.set('X-Test-User', 'co-caregiver').set('X-Test-Delegated', '1');
+
+    expect((await as(request(app).post(`${url}/shares`).send({ expiresInDays: 7 }))).status).toBe(403);
+    expect((await as(request(app).get(`${url}/shares`))).status).toBe(403);
+    expect((await as(request(app).get(`${url}/shares/${id}/token`))).status).toBe(403);
+    expect((await as(request(app).delete(`${url}/shares/${id}`))).status).toBe(403);
+    // Continua válido para o dono: nada foi revogado pelo delegado.
+    expect(shares.some((s) => s.id === id)).toBe(true);
   });
 });

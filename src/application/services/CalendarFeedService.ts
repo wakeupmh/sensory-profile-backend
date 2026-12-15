@@ -108,15 +108,20 @@ export class CalendarFeedService {
    * malformado: os três dão o mesmo 404, para não revelar quais já existiram.
    */
   async buildFeedByToken(token: string): Promise<string | null> {
+    return (await this.openFeedByToken(token))?.ics ?? null;
+  }
+
+  /** Mesmo que `buildFeedByToken`, mais o id da linha do feed, para a trilha de acesso. */
+  async openFeedByToken(token: string): Promise<{ feedId: string; ics: string } | null> {
     if (!CALENDAR_TOKEN_PATTERN.test(token)) return null;
-    const { rows } = await this.db.query<{ user_id: string }>(
-      `SELECT user_id FROM calendar_feeds WHERE token = $1 AND revoked_at IS NULL`,
+    const { rows } = await this.db.query<{ id: string; user_id: string }>(
+      `SELECT id, user_id FROM calendar_feeds WHERE token = $1 AND revoked_at IS NULL`,
       [token],
     );
     if (rows.length === 0) return null;
     const now = this.now();
     const events = await this.collectEvents(rows[0].user_id, now);
-    return buildIcsCalendar(events, { now, calName: 'Vela' });
+    return { feedId: rows[0].id, ics: buildIcsCalendar(events, { now, calName: 'Vela' }) };
   }
 
   /**

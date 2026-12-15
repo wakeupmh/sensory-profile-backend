@@ -280,8 +280,12 @@ describe('ReminderDigestService', () => {
     expect(webPushService.send).toHaveBeenCalledTimes(2);
     expect(webPushService.send).toHaveBeenCalledWith(
       { endpoint: 'https://push.example.com/a', keys: { p256dh: 'p256dh-key', auth: 'auth-key' } },
-      expect.objectContaining({ title: expect.any(String), body: expect.any(String) }),
+      { title: 'Vela', body: expect.stringMatching(/^Você tem 1 lembrete (para hoje|para amanhã|nos próximos dias)\.$/) },
     );
+    // Tela de bloqueio: nenhum detalhe do lembrete no push.
+    const [, payload] = (webPushService.send as jest.Mock).mock.calls[0];
+    expect(payload.body).not.toContain('Consulta');
+    expect(payload.title).not.toContain('Consulta');
     expect(result.pushSent).toBe(1);
     expect(result.usersNotified).toBe(1);
   });

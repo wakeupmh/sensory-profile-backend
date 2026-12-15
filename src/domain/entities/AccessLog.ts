@@ -2,9 +2,15 @@ import { Entity } from './Entity';
 
 export type AccessLogAction = 'read' | 'write';
 
+/** Caminho de leituras sem sessão. Hoje só existe 'public_link'. */
+export type AccessLogVia = 'public_link';
+
 export interface AccessLogProps {
   id: string;
-  actorUserId: string;
+  /** Null quando a leitura veio de um link público (ver `via`). */
+  actorUserId: string | null;
+  /** Preenchido só quando não há ator: a leitura veio por este caminho. */
+  via: AccessLogVia | null;
   professionalId: string | null;
   childId: string | null;
   resourceType: string;

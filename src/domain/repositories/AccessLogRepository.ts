@@ -1,7 +1,9 @@
-import { AccessLog, AccessLogAction } from '../entities/AccessLog';
+import { AccessLog, AccessLogAction, AccessLogVia } from '../entities/AccessLog';
 
 export interface AccessLogCreateInput {
-  actorUserId: string;
+  /** Null só junto com `via` (leitura por link público). */
+  actorUserId: string | null;
+  via?: AccessLogVia | null;
   professionalId?: string | null;
   childId?: string | null;
   resourceType: string;
