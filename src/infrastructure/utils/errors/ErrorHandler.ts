@@ -49,7 +49,7 @@ export function sanitizeValidationDetails(details: unknown): unknown {
 
 // Convert Zod errors to ValidationError
 const handleZodError = (error: ZodError): ValidationError => {
-  const details = error.errors.map(err => ({
+  const details = error.issues.map(err => ({
     field: err.path.join('.'),
     message: err.message,
     code: err.code,

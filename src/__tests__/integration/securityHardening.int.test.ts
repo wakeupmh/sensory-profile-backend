@@ -5,7 +5,7 @@
 import { Pool } from 'pg';
 import { randomUUID } from 'crypto';
 
-const CHILD = '11111111-1111-1111-1111-111111111111';
+const CHILD = '11111111-1111-4111-8111-111111111111';
 const doc = (mimeType: string) => ({ childId: CHILD, title: 'x', mimeType, sizeBytes: 1000 });
 import { requestUploadSchema } from 'interfaces/http/validations/documentValidation';
 import { requestAttachmentUploadSchema } from 'interfaces/http/validations/logAttachmentValidation';

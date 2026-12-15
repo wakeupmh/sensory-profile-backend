@@ -20,7 +20,7 @@ const abcDataSchema = z.object({
   location: z.string().trim().max(200).optional(),
 });
 
-const genericDataSchema = z.record(z.unknown());
+const genericDataSchema = z.record(z.string(), z.unknown());
 
 function validateDataForLogType(logType: string, data: unknown, ctx: z.RefinementCtx) {
   if (logType !== 'abc') return;

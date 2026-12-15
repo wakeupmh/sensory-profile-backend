@@ -31,7 +31,7 @@ import { resolveChildOwner } from './childAccess';
 const suggestedLogSchema = z.object({
   logType: z.enum(LOG_TYPES),
   notes: z.string().max(2000).optional(),
-  data: z.record(z.unknown()).optional(),
+  data: z.record(z.string(), z.unknown()).optional(),
 });
 
 const structuredSchema = z.object({
@@ -52,7 +52,7 @@ export function sanitizeStructured(parsed: unknown): Record<string, unknown> | n
 
   const suggestedLogs = (base.data.suggestedLogs ?? [])
     .map((item) => suggestedLogSchema.safeParse(item))
-    .filter((r): r is z.SafeParseSuccess<z.infer<typeof suggestedLogSchema>> => r.success)
+    .filter((r): r is z.ZodSafeParseSuccess<z.infer<typeof suggestedLogSchema>> => r.success)
     .map((r) => r.data);
 
   return { ...base.data, suggestedLogs };

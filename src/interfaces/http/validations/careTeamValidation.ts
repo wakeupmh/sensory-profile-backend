@@ -6,7 +6,7 @@ export const inviteCareTeamMemberSchema = z.object({
   // A mesma lista do CHECK da migration 035. Recusar aqui devolve um 400 com o
   // campo nomeado, em vez do 400 genérico que a violação do CHECK produziria.
   role: z.enum(CARE_TEAM_ROLES, {
-    errorMap: () => ({ message: 'Especialidade inválida' }),
+    error: 'Especialidade inválida',
   }),
 });
 

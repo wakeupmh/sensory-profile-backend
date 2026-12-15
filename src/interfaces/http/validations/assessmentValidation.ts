@@ -2,7 +2,11 @@ import { z } from 'zod';
 import { getInstrument, listInstruments } from '../../../instruments';
 
 const instrumentIdFormat = z
-  .string({ required_error: 'instrumentId é obrigatório' })
+  .string({
+    // Zod 3 aplicava required_error só ao valor ausente; devolver undefined aqui
+    // mantém a mensagem padrão para tipos errados, como antes.
+    error: (iss) => (iss.input === undefined ? 'instrumentId é obrigatório' : undefined),
+  })
   .min(1, 'Instrument ID cannot be empty')
   .max(100, 'Instrument ID must not exceed 100 characters')
   .regex(/^[a-z0-9-]+$/i, 'Instrument ID contains invalid characters');
@@ -56,7 +60,7 @@ const childSchema = z.object({
     }, 'Data de nascimento não pode ser futura'),
 
   gender: z.enum(['male', 'female', 'other'], {
-    errorMap: () => ({ message: 'Gênero deve ser masculino, feminino ou outro' })
+    error: 'Gênero deve ser masculino, feminino ou outro'
   }).optional(),
 
   nationalIdentity: optionalText(50, 'Documento'),
@@ -75,7 +79,7 @@ const examinerSchema = z.object({
 const caregiverSchema = z.object({
   name: personName('Nome do responsável'),
   relationship: z.enum(CAREGIVER_RELATIONSHIPS, {
-    errorMap: () => ({ message: 'Parentesco inválido' }),
+    error: 'Parentesco inválido',
   }),
   contact: optionalText(200, 'Contato'),
 }).strict();

@@ -65,7 +65,7 @@ Regras:
 Responda APENAS com um objeto JSON, sem texto antes ou depois, neste formato:
 {"medications":[{"name":"...","dosage":null,"frequency":null,"durationDays":null,"instructions":null}],"doctorName":null,"prescriptionDate":null,"validUntil":null,"unreadable":false}`;
 
-const rawRootSchema = z.record(z.unknown());
+const rawRootSchema = z.record(z.string(), z.unknown());
 
 const rawSuggestionSchema = z.object({
   name: z.string(),

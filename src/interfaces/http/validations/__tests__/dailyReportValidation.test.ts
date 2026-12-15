@@ -1,6 +1,6 @@
 import { createDailyReportSchema, listDailyReportsSchema, updateDailyReportSchema } from '../dailyReportValidation';
 
-const CHILD = '11111111-1111-1111-1111-111111111111';
+const CHILD = '11111111-1111-4111-8111-111111111111';
 
 describe('createDailyReportSchema', () => {
   test('accepts what a browser MediaRecorder actually reports', () => {
