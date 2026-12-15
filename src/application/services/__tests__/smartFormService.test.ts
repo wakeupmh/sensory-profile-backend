@@ -362,7 +362,7 @@ describe('SmartFormService', () => {
       expect(repo.failTemplateParsing).not.toHaveBeenCalled();
     });
 
-    it('pre-fills today and items from the latest M-CHAT-R assessment as unverified', async () => {
+    it('pre-fills today and items from the latest ATEC assessment as unverified', async () => {
       const { service, repo, dbPool } = makeHarness();
       const schema: SmartFormSchema = {
         sections: [
@@ -376,10 +376,11 @@ describe('SmartFormService', () => {
                 label: 'Item 3',
                 type: 'single_choice',
                 options: [
-                  { value: 'y', label: 'Sim' },
-                  { value: 'n', label: 'Não' },
+                  { value: 'o0', label: 'Nunca' },
+                  { value: 'o1', label: 'Às vezes' },
+                  { value: 'o2', label: 'Quase sempre' },
                 ],
-                instrumentRef: { instrumentId: 'mchat-r', itemNumber: 3 },
+                instrumentRef: { instrumentId: 'atec', itemNumber: 3 },
               },
             ],
           },
@@ -388,8 +389,8 @@ describe('SmartFormService', () => {
       repo.findTemplateByIdAnyOwner.mockResolvedValue(makeTemplate({ status: 'ready', schemaJson: schema }));
       (dbPool.query as jest.Mock).mockImplementation(async (sql: string, params: unknown[]) => {
         if (sql.includes('sensory_responses')) {
-          expect(params).toEqual([USER_ID, CHILD_ID, 'mchat-r']);
-          return { rows: [{ item_id: '3003', response: 'nao', assessment_date: new Date('2026-11-02T12:00:00Z') }] };
+          expect(params).toEqual([USER_ID, CHILD_ID, 'atec']);
+          return { rows: [{ item_id: '2003', response: '2', assessment_date: new Date('2026-11-02T12:00:00Z') }] };
         }
         return { rows: [] };
       });
@@ -404,10 +405,47 @@ describe('SmartFormService', () => {
         service.create({ templateId: TEMPLATE_ID, childId: CHILD_ID }, USER_ID),
       );
 
-      expect(sub.getAnswersJson().q3).toBe('n');
+      expect(sub.getAnswersJson().q3).toBe('o2');
       expect(sub.getAnswersJson().d).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       expect(sub.getPrefillMetaJson().q3).toMatchObject({ prefillKey: 'assessment.item', verified: false });
       expect(sub.getPrefillMetaJson().d).toMatchObject({ prefillKey: 'form.today' });
+    });
+
+    it('does not pre-fill from an instrument that was removed (old template refs)', async () => {
+      const { service, repo, dbPool } = makeHarness();
+      const schema: SmartFormSchema = {
+        sections: [
+          {
+            id: 's',
+            title: 'S',
+            fields: [
+              {
+                id: 'q3',
+                label: 'Item 3',
+                type: 'single_choice',
+                options: [{ value: 'y', label: 'Sim' }, { value: 'n', label: 'Não' }],
+                instrumentRef: { instrumentId: 'mchat-r', itemNumber: 3 } as unknown as SmartFormSchema['sections'][number]['fields'][number]['instrumentRef'],
+              },
+            ],
+          },
+        ],
+      };
+      repo.findTemplateByIdAnyOwner.mockResolvedValue(makeTemplate({ status: 'ready', schemaJson: schema }));
+      (dbPool.query as jest.Mock).mockImplementation(async () => ({ rows: [] }));
+      jest
+        .spyOn(service as unknown as { assertChildAccess: (c: string, u: string) => Promise<string> }, 'assertChildAccess')
+        .mockResolvedValue(USER_ID);
+      repo.save.mockImplementation(async (input) =>
+        makeSubmission({ id: input.id, answersJson: input.answersJson, prefillMetaJson: input.prefillMetaJson }),
+      );
+
+      const sub = await runWithScope({ actingUserId: USER_ID }, () =>
+        service.create({ templateId: TEMPLATE_ID, childId: CHILD_ID }, USER_ID),
+      );
+
+      const queried = (dbPool.query as jest.Mock).mock.calls.some(([sql]) => String(sql).includes('sensory_responses'));
+      expect(queried).toBe(false);
+      expect(sub.getAnswersJson().q3).toBeUndefined();
     });
   });
 

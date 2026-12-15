@@ -1,4 +1,4 @@
-import { Assessment, DEFAULT_INSTRUMENT_ID } from '../../domain/entities/Assessment';
+import { Assessment, NO_INSTRUMENT_ID } from '../../domain/entities/Assessment';
 import { AssessmentWithRelations, AssessmentRepository, AssessmentQueryOptions, PaginatedResult } from '../../domain/repositories/AssessmentRepository';
 import { NotFoundError } from '../utils/errors/CustomErrors';
 import pool from '../database/connection';
@@ -238,7 +238,7 @@ export class PgAssessmentRepository implements AssessmentRepository {
       row.id as string,
       row.created_at as Date,
       row.updated_at as Date,
-      (row.instrument_id as string | undefined) ?? DEFAULT_INSTRUMENT_ID,
+      (row.instrument_id as string | undefined) ?? NO_INSTRUMENT_ID,
       (row.scores_json as Record<string, unknown> | null) ?? null,
       (row.parent_assessment_id as string | null) ?? null
     ) as AssessmentWithRelations;

@@ -85,13 +85,7 @@ export class AboutMeService {
 
   async suggestions(userId: string, childId: string): Promise<AboutSuggestion[]> {
     const owner = await resolveChildOwner(this.db, childId, userId);
-    const [sensory, learnings, notes] = await Promise.all([
-      this.db.query(
-        `SELECT * FROM sensory_assessments
-          WHERE user_id = $1 AND child_id = $2 AND instrument_id = 'crianca-3-14'
-          ORDER BY assessment_date DESC NULLS LAST LIMIT 1`,
-        [owner, childId],
-      ),
+    const [learnings, notes] = await Promise.all([
       this.db.query(
         `SELECT title, category FROM learnings
           WHERE user_id = $1 AND child_id = $2 AND status = 'active' AND outcome = 'effective'
@@ -101,7 +95,6 @@ export class AboutMeService {
       this.db.query(`SELECT sensory_triggers, calming_strategies FROM children WHERE id = $1`, [childId]),
     ]);
     return buildAboutSuggestions({
-      sensory: sensory.rows[0] ?? null,
       learnings: learnings.rows as Array<{ title: string; category: string }>,
       sensoryTriggers: notes.rows[0]?.sensory_triggers ?? null,
       calmingStrategies: notes.rows[0]?.calming_strategies ?? null,

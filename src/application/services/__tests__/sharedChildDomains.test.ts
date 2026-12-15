@@ -23,10 +23,10 @@ describe('SharedChildDataService domain shapes', () => {
   it('assessments: recent list and true count', async () => {
     const svc = new SharedChildDataService(fakePool([
       ['COUNT(*)::int AS cnt FROM sensory_assessments', [{ cnt: 7 }]],
-      ['FROM sensory_assessments', [{ id: 'a1', instrument_id: 'sp2', assessment_date: d('2026-11-01T00:00:00Z'), scores_json: null }]],
+      ['FROM sensory_assessments', [{ id: 'a1', instrument_id: 'atec', assessment_date: d('2026-11-01T00:00:00Z'), scores_json: null }]],
     ]) as never);
     await expect(svc.getAssessments('c1')).resolves.toEqual({
-      recent: [{ id: 'a1', instrumentId: 'sp2', completedAt: '2026-11-01T00:00:00.000Z', scoresJson: null }],
+      recent: [{ id: 'a1', instrumentId: 'atec', completedAt: '2026-11-01T00:00:00.000Z', scoresJson: null }],
       count: 7,
     });
   });

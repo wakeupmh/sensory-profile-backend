@@ -1,24 +1,10 @@
-import { buildAboutSuggestions, SENSORY_HIGH_AVERAGE } from '../aboutSuggestions';
+import { buildAboutSuggestions } from '../aboutSuggestions';
 
-const base = { sensory: null, learnings: [], sensoryTriggers: null, calmingStrategies: null };
+const base = { learnings: [], sensoryTriggers: null, calmingStrategies: null };
 
 describe('buildAboutSuggestions', () => {
   test('sem dados: nenhuma sugestão', () => {
     expect(buildAboutSuggestions(base)).toEqual([]);
-  });
-
-  test('sensibilidade auditiva alta vira "barulho me incomoda"; média não vira nada', () => {
-    const out = buildAboutSuggestions({
-      ...base,
-      sensory: {
-        auditory_processing_raw_score: 8 * SENSORY_HIGH_AVERAGE, // no limiar
-        visual_processing_raw_score: 6 * 2, // ocasionalmente
-        tactile_processing_raw_score: null,
-      },
-    });
-    expect(out).toEqual([
-      { section: 'bothers', source: 'sensory_profile', key: 'about.suggest.sensory.auditory' },
-    ]);
   });
 
   test('aprendizados que funcionaram caem na seção certa', () => {

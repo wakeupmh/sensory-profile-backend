@@ -4,8 +4,6 @@ import {
   createAssessmentSchema, 
   updateAssessmentSchema,
   assessmentQuerySchema,
-  validateChildAge,
-  validateRequiredResponses
 } from '../validations/assessmentValidation';
 import { SectionComment } from '../../../application/services/SectionCommentService';
 import logger from '../../../infrastructure/utils/logger';
@@ -80,10 +78,6 @@ export class AssessmentController {
     const validatedData = createAssessmentSchema.parse(req.body);
     logger.debug(`[createAssessment] Assessment data validated successfully`);
     
-    // Additional validation checks (some are gated by instrumentId)
-    validateChildAge(validatedData.child.birthDate, validatedData.instrumentId);
-    validateRequiredResponses(validatedData.responses, validatedData.instrumentId);
-
     const assessment = await this.assessmentService.createAssessment({
       ...validatedData,
       sectionComments: validatedData.sectionComments as SectionComment[],

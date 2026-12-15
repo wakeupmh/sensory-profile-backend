@@ -56,7 +56,6 @@ const query = jest.fn(async (sql: string, params: unknown[] = []) => {
     page = { content: JSON.parse(params[4] as string), updated_at: NOW.toISOString() };
     return { rows: [] };
   }
-  if (sql.includes('FROM sensory_assessments')) return { rows: [{ auditory_processing_raw_score: 36 }] };
   if (sql.includes('FROM learnings')) return { rows: [{ title: 'Avisar antes', category: 'school' }] };
   if (sql.includes('sensory_triggers')) return { rows: [{ sensory_triggers: null, calming_strategies: 'Abraço' }] };
   if (sql.includes('INSERT INTO about_shares')) {
@@ -126,7 +125,6 @@ describe('/api/about', () => {
   test('sugestões vêm dos dados que a família já tem', async () => {
     const res = await request(app).get(`${url}/suggestions`).set('X-Test-User', OWNER);
     expect(res.body.data).toEqual([
-      { section: 'bothers', source: 'sensory_profile', key: 'about.suggest.sensory.auditory' },
       { section: 'calms', source: 'care_notes', text: 'Abraço' },
       { section: 'helps', source: 'learning', text: 'Avisar antes' },
     ]);

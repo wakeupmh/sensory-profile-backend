@@ -118,16 +118,32 @@ describe('startCompile + applyCompileChunk', () => {
   it('drops instrument refs beyond the instrument item count', () => {
     const s = startCompile(makeSchema());
     const next = applyCompileChunk(s, {
-      knownInstrument: 'mchat-r',
+      knownInstrument: 'atec',
       fields: [
-        { id: 'a1', plainQuestion: 'x', instrumentRef: { instrumentId: 'mchat-r', itemNumber: 3 } },
-        { id: 'a2', plainQuestion: 'y', instrumentRef: { instrumentId: 'mchat-r', itemNumber: 99 } },
+        { id: 'a1', plainQuestion: 'x', instrumentRef: { instrumentId: 'atec', itemNumber: 3 } },
+        { id: 'a2', plainQuestion: 'y', instrumentRef: { instrumentId: 'atec', itemNumber: 99 } },
       ],
     });
     const fields = next.sections.flatMap((x) => x.fields);
-    expect(next.knownInstrument).toBe('mchat-r');
-    expect(fields.find((f) => f.id === 'a1')?.instrumentRef).toEqual({ instrumentId: 'mchat-r', itemNumber: 3 });
+    expect(next.knownInstrument).toBe('atec');
+    expect(fields.find((f) => f.id === 'a1')?.instrumentRef).toEqual({ instrumentId: 'atec', itemNumber: 3 });
     expect(fields.find((f) => f.id === 'a2')?.instrumentRef).toBeNull();
+  });
+
+  it('ignores instrument ids that were removed from Vela', () => {
+    const s = startCompile(makeSchema());
+    const next = applyCompileChunk(s, {
+      knownInstrument: 'mchat-r',
+      fields: [{ id: 'a1', plainQuestion: 'x', instrumentRef: { instrumentId: 'mchat-r', itemNumber: 3 } }],
+    });
+    expect(next.knownInstrument).toBeNull();
+    expect(next.sections.flatMap((x) => x.fields).find((f) => f.id === 'a1')?.instrumentRef).toBeUndefined();
+  });
+
+  it('reads a template stored with a removed knownInstrument as having none', () => {
+    const s = { ...startCompile(makeSchema()), knownInstrument: 'mchat-r' } as unknown as SmartFormSchema;
+    const next = applyCompileChunk(s, { fields: [], sections: [] });
+    expect(next.knownInstrument).toBeNull();
   });
 });
 
@@ -165,23 +181,6 @@ describe('section guide lines', () => {
 });
 
 describe('mapInstrumentResponse', () => {
-  const yesNo: SmartFormField = {
-    id: 'q',
-    label: 'q',
-    type: 'single_choice',
-    options: [
-      { value: 'y', label: 'Sim' },
-      { value: 'n', label: 'Não' },
-    ],
-  };
-
-  it('maps M-CHAT-R sim/nao to choice options and booleans', () => {
-    expect(mapInstrumentResponse(yesNo, 'mchat-r', 'sim')).toBe('y');
-    expect(mapInstrumentResponse(yesNo, 'mchat-r', 'nao')).toBe('n');
-    expect(mapInstrumentResponse({ ...yesNo, type: 'boolean' }, 'mchat-r', 'nao')).toBe(false);
-    expect(mapInstrumentResponse(yesNo, 'mchat-r', 'talvez')).toBeNull();
-  });
-
   it('maps ATEC numeric responses by option order', () => {
     const f = item('x', 'x');
     expect(mapInstrumentResponse(f, 'atec', '2')).toBe('o2');

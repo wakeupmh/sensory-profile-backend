@@ -1,22 +1,20 @@
 /**
- * Cross-instrument Zod validation tests for createAssessmentSchema.
+ * Zod validation tests for createAssessmentSchema.
  *
  * Covers:
- *  1. SP-2 legacy values accepted
- *  2. SP-2 rejects non-SP-2 values (e.g. '0' from ATEC)
- *  3. ATEC values accepted
- *  4. ATEC rejects SP-2 string values
- *  5. M-CHAT-R yes/no accepted
- *  6. Section comments open (non-SP-2 section keys are allowed)
- *  7. parentAssessmentId UUID validation
+ *  1. Removed licensed instruments (Perfil Sensorial 2, M-CHAT-R) are rejected on create
+ *  2. instrumentId is required on create
+ *  3. ATEC numeric values accepted
+ *  4. ATEC subscale allowedValues enforcement
+ *  5. ATEC rejects string values from the removed scales
+ *  6. Section comments open (section keys are not checked at the Zod layer)
+ *  7. parentAssessmentId (M-CHAT follow-up link) is no longer accepted
  *
  * All tests work directly against the exported Zod schema — no running server needed.
  */
 
 // Register all instruments so getInstrument() returns the right objects
-import 'instruments/mchat-r';
 import 'instruments/atec';
-import 'instruments/mchat-rf-followup';
 
 import { createAssessmentSchema } from '../assessmentValidation';
 
@@ -46,66 +44,45 @@ function parse(payload: unknown) {
   return createAssessmentSchema.safeParse(payload);
 }
 
+const issueMessages = (result: ReturnType<typeof parse>): string =>
+  result.success ? '' : result.error.issues.map((i) => i.message).join(' ');
+
 // ---------------------------------------------------------------------------
-// 1. SP-2 legacy values accepted
+// 1. Removed instruments are rejected
 // ---------------------------------------------------------------------------
 
-describe('SP-2 (crianca-3-14) — legacy values', () => {
-  const SP2_VALUES = [
-    'quase sempre',
-    'frequentemente',
-    'metade do tempo',
-    'ocasionalmente',
-    'quase nunca',
-    'não se aplica',
-  ];
+describe('removed licensed instruments are rejected on create', () => {
+  const REMOVED_IDS = ['crianca-3-14', 'crianca-pequena', 'mchat-r', 'mchat-rf-followup'];
 
-  test.each(SP2_VALUES)('response "%s" passes validation', (value) => {
+  test.each(REMOVED_IDS)('instrumentId "%s" fails with a clear message', (instrumentId) => {
     const result = parse({
-      instrumentId: 'crianca-3-14',
+      instrumentId,
       child: VALID_CHILD,
-      responses: makeResponses(1, value),
+      responses: makeResponses(1, '1', 2001),
     });
-    expect(result.success).toBe(true);
+    expect(result.success).toBe(false);
+    expect(issueMessages(result)).toMatch(new RegExp(`Instrumento "${instrumentId}" não é suportado`));
+    expect(issueMessages(result)).toMatch(/atec/);
   });
 
-  test('a full set of SP-2 responses passes', () => {
-    const result = parse({
-      instrumentId: 'crianca-3-14',
-      child: VALID_CHILD,
-      responses: makeResponses(86, 'frequentemente'),
-    });
-    expect(result.success).toBe(true);
-  });
-
-  test('default instrumentId (no instrumentId field) uses SP-2 validation path', () => {
-    // When instrumentId is omitted the schema defaults to 'crianca-3-14'
-    const result = parse({
-      child: VALID_CHILD,
-      responses: makeResponses(1, 'quase sempre'),
-    });
-    expect(result.success).toBe(true);
+  test.each(['toString', '__proto__', 'constructor'])('prototype name "%s" is not an instrument', (instrumentId) => {
+    const result = parse({ instrumentId, child: VALID_CHILD, responses: makeResponses(1, '1', 2001) });
+    expect(result.success).toBe(false);
   });
 });
 
 // ---------------------------------------------------------------------------
-// 2. SP-2 rejects ATEC-style numeric string values
+// 2. instrumentId is required on create
 // ---------------------------------------------------------------------------
 
-describe('SP-2 (crianca-3-14) — rejects non-SP-2 values', () => {
-  const ATEC_VALUES = ['0', '1', '2', '3'];
-
-  test.each(ATEC_VALUES)('ATEC value "%s" is rejected on SP-2 instrument', (value) => {
+describe('instrumentId is required on create', () => {
+  test('omitting instrumentId fails (it no longer defaults to a removed instrument)', () => {
     const result = parse({
-      instrumentId: 'crianca-3-14',
       child: VALID_CHILD,
-      responses: makeResponses(1, value),
+      responses: makeResponses(1, '1', 2001),
     });
     expect(result.success).toBe(false);
-    if (!result.success) {
-      const messages = result.error.issues.map((i) => i.message).join(' ');
-      expect(messages).toMatch(/quase sempre|frequentemente|metade do tempo/i);
-    }
+    expect(issueMessages(result)).toMatch(/instrumentId/);
   });
 });
 
@@ -142,7 +119,7 @@ describe('ATEC — numeric string values accepted', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 3b. ATEC subscale allowedValues enforcement
+// 4. ATEC subscale allowedValues enforcement
 // ---------------------------------------------------------------------------
 
 describe('ATEC — subscale allowedValues enforcement', () => {
@@ -153,11 +130,8 @@ describe('ATEC — subscale allowedValues enforcement', () => {
       responses: [{ itemId: 2015, response: '3' }],
     });
     expect(result.success).toBe(false);
-    if (!result.success) {
-      const messages = result.error.issues.map((i) => i.message).join(' ');
-      expect(messages).toMatch(/sociabilidade/i);
-      expect(messages).toMatch(/Invalid response value/i);
-    }
+    expect(issueMessages(result)).toMatch(/sociabilidade/i);
+    expect(issueMessages(result)).toMatch(/Invalid response value/i);
   });
 
   test('Sensory/Cognitive Awareness item (2035) with value "3" is rejected', () => {
@@ -189,130 +163,39 @@ describe('ATEC — subscale allowedValues enforcement', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 4. ATEC rejects SP-2 string values
+// 5. ATEC rejects the removed scales' string values
 // ---------------------------------------------------------------------------
 
-describe('ATEC — rejects SP-2 string values', () => {
-  const SP2_STRINGS = [
+describe('ATEC — rejects removed-scale string values', () => {
+  const REMOVED_SCALE_STRINGS = [
     'quase sempre',
     'frequentemente',
     'metade do tempo',
     'ocasionalmente',
     'quase nunca',
     'não se aplica',
+    'sim',
+    'nao',
+    'passou',
+    'falhou',
   ];
 
-  test.each(SP2_STRINGS)('SP-2 value "%s" is rejected on ATEC instrument', (value) => {
+  test.each(REMOVED_SCALE_STRINGS)('value "%s" is rejected on ATEC instrument', (value) => {
     const result = parse({
       instrumentId: 'atec',
       child: VALID_CHILD,
       responses: makeResponses(1, value, 2001),
     });
     expect(result.success).toBe(false);
-    if (!result.success) {
-      const messages = result.error.issues.map((i) => i.message).join(' ');
-      expect(messages).toMatch(/Invalid response value/i);
-    }
+    expect(issueMessages(result)).toMatch(/Invalid response value/i);
   });
 });
 
 // ---------------------------------------------------------------------------
-// 5. M-CHAT-R yes/no accepted
+// 6. Section comments — open section keys
 // ---------------------------------------------------------------------------
 
-describe('M-CHAT-R — sim/nao values accepted', () => {
-  test('all "sim" responses pass', () => {
-    const result = parse({
-      instrumentId: 'mchat-r',
-      child: VALID_CHILD,
-      responses: makeResponses(20, 'sim', 3001),
-    });
-    expect(result.success).toBe(true);
-  });
-
-  test('all "nao" responses pass', () => {
-    const result = parse({
-      instrumentId: 'mchat-r',
-      child: VALID_CHILD,
-      responses: makeResponses(20, 'nao', 3001),
-    });
-    expect(result.success).toBe(true);
-  });
-
-  test('mixed sim/nao responses pass', () => {
-    const responses = Array.from({ length: 20 }, (_, i) => ({
-      itemId: 3001 + i,
-      response: i % 2 === 0 ? 'sim' : 'nao',
-    }));
-    const result = parse({
-      instrumentId: 'mchat-r',
-      child: VALID_CHILD,
-      responses,
-    });
-    expect(result.success).toBe(true);
-  });
-
-  test('"quase sempre" is rejected on M-CHAT-R', () => {
-    const result = parse({
-      instrumentId: 'mchat-r',
-      child: VALID_CHILD,
-      responses: makeResponses(1, 'quase sempre', 3001),
-    });
-    expect(result.success).toBe(false);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// 5b. M-CHAT-R/F follow-up — strict passou/falhou
-// ---------------------------------------------------------------------------
-
-describe('M-CHAT-R/F (mchat-rf-followup) — strict passou/falhou', () => {
-  test('"passou" passes', () => {
-    const result = parse({
-      instrumentId: 'mchat-rf-followup',
-      child: VALID_CHILD,
-      responses: makeResponses(1, 'passou', 4001),
-    });
-    expect(result.success).toBe(true);
-  });
-
-  test('"falhou" passes', () => {
-    const result = parse({
-      instrumentId: 'mchat-rf-followup',
-      child: VALID_CHILD,
-      responses: makeResponses(1, 'falhou', 4001),
-    });
-    expect(result.success).toBe(true);
-  });
-
-  test('typo "passu" is rejected', () => {
-    const result = parse({
-      instrumentId: 'mchat-rf-followup',
-      child: VALID_CHILD,
-      responses: makeResponses(1, 'passu', 4001),
-    });
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      const messages = result.error.issues.map((i) => i.message).join(' ');
-      expect(messages).toMatch(/Invalid response value/i);
-    }
-  });
-
-  test('"sim" (M-CHAT-R value) is rejected on follow-up', () => {
-    const result = parse({
-      instrumentId: 'mchat-rf-followup',
-      child: VALID_CHILD,
-      responses: makeResponses(1, 'sim', 4001),
-    });
-    expect(result.success).toBe(false);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// 6. Section comments — open section keys (non-SP-2 sections allowed)
-// ---------------------------------------------------------------------------
-
-describe('sectionComments — open section key accepted for non-SP-2 instruments', () => {
+describe('sectionComments — open section key accepted', () => {
   test('ATEC section key "fala" is accepted', () => {
     const result = parse({
       instrumentId: 'atec',
@@ -325,9 +208,9 @@ describe('sectionComments — open section key accepted for non-SP-2 instruments
 
   test('arbitrary section key is accepted (Zod layer is open)', () => {
     const result = parse({
-      instrumentId: 'mchat-r',
+      instrumentId: 'atec',
       child: VALID_CHILD,
-      responses: makeResponses(1, 'sim', 3001),
+      responses: makeResponses(1, '1', 2001),
       sectionComments: [{ section: 'triagem', comments: 'Comment.' }],
     });
     expect(result.success).toBe(true);
@@ -335,9 +218,9 @@ describe('sectionComments — open section key accepted for non-SP-2 instruments
 
   test('empty section key is rejected', () => {
     const result = parse({
-      instrumentId: 'mchat-r',
+      instrumentId: 'atec',
       child: VALID_CHILD,
-      responses: makeResponses(1, 'sim', 3001),
+      responses: makeResponses(1, '1', 2001),
       sectionComments: [{ section: '', comments: 'Comment.' }],
     });
     expect(result.success).toBe(false);
@@ -345,51 +228,16 @@ describe('sectionComments — open section key accepted for non-SP-2 instruments
 });
 
 // ---------------------------------------------------------------------------
-// 7. parentAssessmentId — UUID validation
+// 7. parentAssessmentId (M-CHAT follow-up link) is no longer accepted
 // ---------------------------------------------------------------------------
 
-describe('parentAssessmentId — UUID validation', () => {
-  const VALID_UUID = '018f4e8a-1234-7abc-8def-0123456789ab';
-
-  test('valid UUID is accepted', () => {
+describe('parentAssessmentId is not accepted on create', () => {
+  test('a valid UUID is rejected as an unknown key', () => {
     const result = parse({
-      instrumentId: 'mchat-rf-followup',
+      instrumentId: 'atec',
       child: VALID_CHILD,
-      responses: makeResponses(1, 'passou', 4001),
-      parentAssessmentId: VALID_UUID,
-    });
-    expect(result.success).toBe(true);
-  });
-
-  test('malformed UUID is rejected', () => {
-    const result = parse({
-      instrumentId: 'mchat-rf-followup',
-      child: VALID_CHILD,
-      responses: makeResponses(1, 'passou', 4001),
-      parentAssessmentId: 'not-a-uuid',
-    });
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      const messages = result.error.issues.map((i) => i.message).join(' ');
-      expect(messages).toMatch(/UUID/i);
-    }
-  });
-
-  test('parentAssessmentId is optional — omitting it passes', () => {
-    const result = parse({
-      instrumentId: 'mchat-rf-followup',
-      child: VALID_CHILD,
-      responses: makeResponses(1, 'passou', 4001),
-    });
-    expect(result.success).toBe(true);
-  });
-
-  test('empty string parentAssessmentId is rejected', () => {
-    const result = parse({
-      instrumentId: 'mchat-rf-followup',
-      child: VALID_CHILD,
-      responses: makeResponses(1, 'passou', 4001),
-      parentAssessmentId: '',
+      responses: makeResponses(1, '1', 2001),
+      parentAssessmentId: '018f4e8a-1234-7abc-8def-0123456789ab',
     });
     expect(result.success).toBe(false);
   });
@@ -401,10 +249,11 @@ describe('parentAssessmentId — UUID validation', () => {
 
 describe('payload do formulário de avaliação', () => {
   const base = {
+    instrumentId: 'atec',
     child: { id: '018f4e8a-0000-7000-8000-000000000001', name: 'Léo Souza', birthDate: '2022-02-03', gender: 'male', nationalIdentity: '', otherInfo: '' },
     examiner: { name: 'Dra. Júlia Lima', profession: 'Terapeuta ocupacional', contact: '' },
     caregiver: { name: "Maria D'Ávila", relationship: 'mother', contact: '' },
-    responses: makeResponses(86, 'quase nunca'),
+    responses: makeResponses(77, '1', 2001),
   };
 
   test.each(['mother', 'father', 'grandparent', 'sibling', 'other'])('aceita parentesco %s', (relationship) => {

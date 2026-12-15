@@ -83,8 +83,17 @@ export interface SmartFormField {
 export const SMART_FORM_FIELD_AUDIENCES = ['caregiver', 'professional', 'office'] as const;
 export type SmartFormFieldAudience = (typeof SMART_FORM_FIELD_AUDIENCES)[number];
 
-export const KNOWN_INSTRUMENT_IDS = ['mchat-r', 'atec'] as const;
+export const KNOWN_INSTRUMENT_IDS = ['atec'] as const;
 export type KnownInstrumentId = (typeof KNOWN_INSTRUMENT_IDS)[number];
+
+/**
+ * Narrows a stored instrument id to one Vela still supports. Templates saved
+ * before a licensed instrument was removed may still carry its id; those read
+ * as "no known instrument" instead of failing.
+ */
+export function toKnownInstrumentId(value: unknown): KnownInstrumentId | null {
+  return (KNOWN_INSTRUMENT_IDS as readonly unknown[]).includes(value) ? (value as KnownInstrumentId) : null;
+}
 
 export interface SmartFormInstrumentRef {
   instrumentId: KnownInstrumentId;

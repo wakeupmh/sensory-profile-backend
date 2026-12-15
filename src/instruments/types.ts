@@ -56,18 +56,5 @@ export interface Instrument {
   sections: InstrumentSection[];
   scale: ResponseScale;
   scoringStrategy: ScoringStrategy;
-  /** true only for crianca-3-14 and crianca-pequena; gates old SP-2 code paths */
-  legacy?: boolean;
-  /** Dunn model quadrant report; SP-2 only */
-  hasQuadrants?: boolean;
   defaultBands?: ClassificationBand[];
-  /** M-CHAT-R can spawn a follow-up */
-  allowsLinkedFollowup?: boolean;
-  /** Follow-up instruments point to their parent */
-  parentInstrumentId?: string;
-  /**
-   * For instruments where sections depend on parent assessment data.
-   * E.g. M-CHAT-R/F follow-up builds steps from parent's failedItemIds.
-   */
-  dynamicSections?: (parent: { scores_json: Record<string, unknown> }) => InstrumentSection[];
 }

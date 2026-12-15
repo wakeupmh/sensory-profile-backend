@@ -1,6 +1,6 @@
-# Backend do Perfil Sensorial 2
+# Backend do Sensory Profile
 
-Este é o backend para a aplicação de Perfil Sensorial 2, desenvolvido para armazenar e processar dados de avaliações sensoriais de crianças entre 3 e 14 anos.
+Este é o backend para a aplicação de avaliações sensoriais e de acompanhamento de crianças, desenvolvido para armazenar e processar esses dados.
 
 ## Tecnologias Utilizadas
 
@@ -179,11 +179,16 @@ Campos opcionais `sensoryTriggers`, `calmingStrategies`, `emergencyContact` (str
 - `DELETE /api/assessments/:id` - Remover uma avaliação
 - `GET /api/assessments/:id/report` - Gerar relatório de uma avaliação
 
-Campo `instrumentId` (string, opcional no POST/PUT, ecoado no GET) identifica o
-instrumento clínico usado na avaliação. Default: `crianca-3-14`. Outros valores
-(ex.: `crianca-pequena-7-36`) são aceitos e armazenados; as validações
-específicas do Criança 3-14 (faixa etária, contagem de itens por seção,
-cálculo de raw scores) só são aplicadas quando `instrumentId === 'crianca-3-14'`.
+Campo `instrumentId` (string, obrigatório no POST, opcional no PUT ao editar,
+ecoado no GET) identifica o instrumento clínico usado na avaliação. Os únicos
+instrumentos aceitos para novas avaliações são os registrados em
+`src/instruments` (hoje: `atec`); qualquer outro valor retorna 400.
+
+Instrumentos licenciados que deixaram de ser suportados (Perfil Sensorial 2 –
+`crianca-3-14` / `crianca-pequena`, e M-CHAT-R / M-CHAT-R/F) não aceitam novas
+avaliações. As avaliações antigas desses instrumentos continuam listáveis,
+consultáveis e removíveis; suas respostas e pontuações gravadas são exibidas
+como foram salvas, sem recálculo. Não é possível alterar as respostas delas.
 
 ### Itens do Questionário
 - `GET /api/items` - Listar todos os itens
@@ -376,22 +381,15 @@ O feed acima é *pull* — o app precisa ser aberto para ver o que vence. Isto a
 
 ## Cálculo de Pontuações
 
-O sistema calcula automaticamente as pontuações brutas para cada seção do questionário:
+Para o ATEC (77 itens, 4 subescalas), o sistema soma as respostas de cada
+subescala e o total (`src/instruments/atec/scoring.ts`):
 
-1. Processamento Auditivo
-2. Processamento Visual
-3. Processamento Tátil
-4. Processamento de Movimento
-5. Processamento de Posição do Corpo
-6. Processamento de Sensibilidade Oral
-7. Respostas Socioemocionais
-8. Respostas de Atenção
+1. Fala/Linguagem/Comunicação (itens 2001–2014, 0–3)
+2. Sociabilidade (itens 2015–2034, 0–2)
+3. Consciência Sensorial/Cognitiva (itens 2035–2052, 0–2)
+4. Saúde/Comportamento Físico (itens 2053–2077, 0–3)
 
-Além disso, calcula as pontuações por quadrante:
-- Registro Aumentado (RA)
-- Busca Sensorial (BS)
-- Sensibilidade Sensorial (SS)
-- Evitação Sensorial (ES)
+O total é a soma das quatro subescalas (máximo 193).
 
 ## Licença
 
