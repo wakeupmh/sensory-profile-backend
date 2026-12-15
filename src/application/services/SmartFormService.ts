@@ -6,6 +6,13 @@ import pool from '../../infrastructure/database/connection';
 import { currentScope } from '../../infrastructure/database/requestScope';
 import { S3StorageService } from '../../infrastructure/storage/S3StorageService';
 import {
+  CONVERSATION_SYSTEM_PROMPT,
+  ConversationTurnInput,
+  ConversationTurnResult,
+  buildConversationUserMessage,
+  validateConversationTurnOutput,
+} from './smartFormConversation';
+import {
   NotFoundError,
   ServiceUnavailableError,
   ValidationError,
@@ -1053,6 +1060,57 @@ Regras:
         };
       }
     }
+  }
+
+  async converseOnSubmission(
+    submissionId: string,
+    userId: string,
+    input: ConversationTurnInput,
+  ): Promise<ConversationTurnResult> {
+    const context = await this.getSubmissionWithContext(submissionId, userId);
+    const schema = context.template.getSchemaJson();
+    if (!schema || !schema.sections?.length) {
+      throw new ValidationError('O formulário ainda não está pronto para conversa');
+    }
+
+    const body = {
+      anthropic_version: 'bedrock-2023-05-31',
+      max_tokens: 1500,
+      system: CONVERSATION_SYSTEM_PROMPT,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: buildConversationUserMessage(schema, context.submission.getAnswersJson(), input),
+            },
+          ],
+        },
+      ],
+    };
+
+    const response = await this.getBedrockClient().send(
+      new InvokeModelCommand({
+        modelId: this.getModelId(),
+        contentType: 'application/json',
+        accept: 'application/json',
+        body: JSON.stringify(body),
+      }),
+    );
+
+    if (!response.body) {
+      throw new ServiceUnavailableError('Resposta vazia do assistente de conversa', 'bedrock');
+    }
+
+    const payload = JSON.parse(new TextDecoder().decode(response.body)) as BedrockClaudeResponse;
+    const rawText = payload.content?.[0]?.text;
+    if (!rawText) {
+      throw new ServiceUnavailableError('Resposta inválida do assistente de conversa', 'bedrock');
+    }
+
+    const rawJson = JSON.parse(extractJsonObjectSlice(rawText));
+    return validateConversationTurnOutput(rawJson, schema, input.locale ?? 'pt-BR');
   }
 
 }
