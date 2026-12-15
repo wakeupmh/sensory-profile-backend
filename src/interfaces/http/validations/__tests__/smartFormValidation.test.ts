@@ -35,6 +35,7 @@ describe('smartFormValidation', () => {
         title: 'Anamnese Foto',
         sourceFilename: 'foto.jpg',
         sourceMime: 'image/jpeg; charset=utf-8',
+        sizeBytes: 1024 * 1024,
       });
       expect(parsed.pageCount).toBe(1);
     });
@@ -48,6 +49,13 @@ describe('smartFormValidation', () => {
           pageCount: 1,
         }),
       ).toThrow();
+    });
+
+    it('requires sizeBytes (non-null, positive)', () => {
+      const base = { title: 'Form', sourceFilename: 'f.pdf', sourceMime: 'application/pdf', pageCount: 1 };
+      expect(() => requestTemplateUploadSchema.parse(base)).toThrow();
+      expect(() => requestTemplateUploadSchema.parse({ ...base, sizeBytes: null })).toThrow();
+      expect(() => requestTemplateUploadSchema.parse({ ...base, sizeBytes: 0 })).toThrow();
     });
 
     it('rejects pageCount > 15 or sizeBytes > 25MB', () => {

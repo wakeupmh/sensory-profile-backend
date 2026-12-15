@@ -9,7 +9,7 @@ import { currentScope } from '../../infrastructure/database/requestScope';
 
 export interface RequestAttachmentUploadPayload {
   mimeType: string;
-  sizeBytes?: number | null;
+  sizeBytes: number;
 }
 
 export interface RequestAttachmentUploadResult {
@@ -59,14 +59,14 @@ export class LogAttachmentService {
 
     const id = uuidv7();
     const storageKey = `log-attachments/${log.getUserId()}/${log.getChildId()}/${logId}/${id}`;
-    const uploadUrl = await this.storage.getUploadUrl(storageKey, payload.mimeType);
+    const uploadUrl = await this.storage.getUploadUrl(storageKey, payload.mimeType, payload.sizeBytes);
 
     const attachment = await this.repo.save({
       id,
       logId,
       storageKey,
       mimeType: payload.mimeType,
-      sizeBytes: payload.sizeBytes ?? null,
+      sizeBytes: payload.sizeBytes,
     });
 
     return { attachment, uploadUrl };

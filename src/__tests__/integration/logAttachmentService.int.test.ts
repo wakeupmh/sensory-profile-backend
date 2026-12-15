@@ -106,14 +106,14 @@ describe('LogAttachmentService', () => {
   test('requestUpload throws NotFoundError when the log does not belong to the caller', async () => {
     const service = makeService({ logExists: false });
     await expect(
-      service.requestUpload(LOG_ID, { mimeType: 'image/jpeg' }, USER_ID),
+      service.requestUpload(LOG_ID, { mimeType: 'image/jpeg', sizeBytes: 1000 }, USER_ID),
     ).rejects.toThrow(NotFoundError);
   });
 
   test('requestUpload builds storageKey as log-attachments/{userId}/{childId}/{logId}/{id}', async () => {
     const repo = makeAttachmentRepo();
     const service = makeService({ repo });
-    await service.requestUpload(LOG_ID, { mimeType: 'image/jpeg' }, USER_ID);
+    await service.requestUpload(LOG_ID, { mimeType: 'image/jpeg', sizeBytes: 1000 }, USER_ID);
     const saveArg = (repo.save as jest.Mock).mock.calls[0][0];
     expect(saveArg.storageKey).toMatch(
       new RegExp(`^log-attachments/${USER_ID}/${CHILD_ID}/${LOG_ID}/[0-9a-f-]+$`),
@@ -122,7 +122,7 @@ describe('LogAttachmentService', () => {
 
   test('requestUpload returns the saved attachment and the presigned upload URL', async () => {
     const service = makeService();
-    const result = await service.requestUpload(LOG_ID, { mimeType: 'image/jpeg' }, USER_ID);
+    const result = await service.requestUpload(LOG_ID, { mimeType: 'image/jpeg', sizeBytes: 1000 }, USER_ID);
     expect(result.attachment).toBeInstanceOf(LogAttachment);
     expect(result.uploadUrl).toBe(UPLOAD_URL);
   });
@@ -194,7 +194,7 @@ describe('LogAttachmentService', () => {
   test('requestUpload and remove reject care-team member when log belongs to parent/another author', async () => {
     const service = makeService();
     await expect(
-      service.requestUpload(LOG_ID, { mimeType: 'image/jpeg' }, 'care-team-member-1'),
+      service.requestUpload(LOG_ID, { mimeType: 'image/jpeg', sizeBytes: 1000 }, 'care-team-member-1'),
     ).rejects.toThrow('Sem permissão');
     await expect(
       service.remove(LOG_ID, ATTACHMENT_ID, 'care-team-member-1'),
@@ -219,7 +219,7 @@ describe('LogAttachmentService', () => {
       getById: jest.fn().mockResolvedValue(memberLog),
     } as unknown as DailyLogService;
     const service = new LogAttachmentService(repo, dailyLogService, makeStorage());
-    const result = await service.requestUpload(LOG_ID, { mimeType: 'image/jpeg' }, 'care-team-member-1');
+    const result = await service.requestUpload(LOG_ID, { mimeType: 'image/jpeg', sizeBytes: 1000 }, 'care-team-member-1');
     expect(result.uploadUrl).toBe(UPLOAD_URL);
     const saveArg = (repo.save as jest.Mock).mock.calls[0][0];
     expect(saveArg.storageKey).toMatch(

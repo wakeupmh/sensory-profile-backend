@@ -52,7 +52,7 @@ function makeHarness(opts: { document?: Document | null; childOwned?: boolean; r
     findById: jest.fn().mockResolvedValue(opts.document === undefined ? makeDocument() : opts.document),
   } as unknown as jest.Mocked<DocumentRepository>;
   const storage = {
-    getObjectBuffer: jest.fn().mockResolvedValue(Buffer.from('fake-bytes')),
+    getObjectBufferCapped: jest.fn().mockResolvedValue(Buffer.from('fake-bytes')),
   } as unknown as jest.Mocked<S3StorageService>;
   const pool = {
     query: jest.fn().mockResolvedValue({ rows: opts.childOwned === false ? [] : [{ '?column?': 1 }] }),
@@ -95,7 +95,10 @@ describe('PrescriptionReaderService.readFromDocument', () => {
       validUntil: '2027-01-10',
       unreadable: false,
     });
-    expect(storage.getObjectBuffer).toHaveBeenCalledWith(`documents/${USER_ID}/${CHILD_ID}/${DOC_ID}`);
+    expect(storage.getObjectBufferCapped).toHaveBeenCalledWith(
+      `documents/${USER_ID}/${CHILD_ID}/${DOC_ID}`,
+      MAX_PRESCRIPTION_BYTES,
+    );
     const command = send.mock.calls[0][0];
     const body = JSON.parse(command.input.body);
     expect(body.anthropic_version).toBe('bedrock-2023-05-31');
@@ -183,7 +186,16 @@ describe('PrescriptionReaderService.readFromDocument', () => {
     await expect(
       service.readFromDocument({ documentId: DOC_ID, childId: CHILD_ID }, USER_ID),
     ).rejects.toBeInstanceOf(ValidationError);
-    expect(storage.getObjectBuffer).not.toHaveBeenCalled();
+    expect(storage.getObjectBufferCapped).not.toHaveBeenCalled();
+  });
+
+  it('propagates the capped-read rejection when the stored object is too large', async () => {
+    const { service, storage, send } = makeHarness();
+    storage.getObjectBufferCapped.mockRejectedValueOnce(new ValidationError('Arquivo grande demais'));
+    await expect(
+      service.readFromDocument({ documentId: DOC_ID, childId: CHILD_ID }, USER_ID),
+    ).rejects.toBeInstanceOf(ValidationError);
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('maps a Bedrock failure (e.g. timeout) to 503 and logs only the error name', async () => {

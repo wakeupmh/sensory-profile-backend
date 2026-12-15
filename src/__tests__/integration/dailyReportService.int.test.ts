@@ -126,7 +126,7 @@ describe('DailyReportService', () => {
     const { storage, transcription, ai } = makeCollaborators();
     const service = new DailyReportService(pool, storage, transcription, ai);
 
-    await expect(service.createDraft(USER, CHILD, '2026-08-20', 'audio/webm')).rejects.toThrow();
+    await expect(service.createDraft(USER, CHILD, '2026-08-20', 'audio/webm', 1000)).rejects.toThrow();
   });
 
   test('createDraft returns an upload URL scoped to the existing report id', async () => {
@@ -134,7 +134,7 @@ describe('DailyReportService', () => {
     const { storage, transcription, ai } = makeCollaborators();
     const service = new DailyReportService(pool, storage, transcription, ai);
 
-    const { report, uploadUrl } = await service.createDraft(USER, CHILD, '2026-08-20', 'audio/webm');
+    const { report, uploadUrl } = await service.createDraft(USER, CHILD, '2026-08-20', 'audio/webm', 1000);
 
     expect(uploadUrl).toBe('https://s3.example/upload');
     expect(report.id).toBe(REPORT);
@@ -152,7 +152,7 @@ describe('DailyReportService', () => {
     const { storage, transcription, ai } = makeCollaborators({ deleteObject });
     const service = new DailyReportService(pool, storage, transcription, ai);
 
-    await service.createDraft(USER, CHILD, '2026-08-20', 'audio/webm');
+    await service.createDraft(USER, CHILD, '2026-08-20', 'audio/webm', 1000);
 
     expect(deleteObject).toHaveBeenCalledWith('old-audio');
     expect(deleteObject).toHaveBeenCalledWith('old-transcript');

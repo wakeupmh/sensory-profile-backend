@@ -155,6 +155,7 @@ export class DailyReportService {
     childId: string,
     reportDate: string,
     mimeType: string,
+    sizeBytes: number | undefined,
   ): Promise<{ report: DailyReport; uploadUrl: string }> {
     const ownerUserId = await resolveChildOwner(this.pool, childId, userId);
 
@@ -223,7 +224,9 @@ export class DailyReportService {
       await this.storage.deleteObject(stale).catch(() => undefined);
     }
 
-    const uploadUrl = await this.storage.getUploadUrl(audioKey, mimeType);
+    const uploadUrl = sizeBytes
+      ? await this.storage.getUploadUrl(audioKey, mimeType, sizeBytes)
+      : await this.storage.getUnsizedUploadUrl(audioKey, mimeType);
     return { report: toDailyReport(result.rows[0] as DailyReportRow), uploadUrl };
   }
 

@@ -5,16 +5,25 @@ const CHILD = '11111111-1111-1111-1111-111111111111';
 describe('createDailyReportSchema', () => {
   test('accepts what a browser MediaRecorder actually reports', () => {
     // Chrome/Firefox
-    expect(createDailyReportSchema.parse({ childId: CHILD, reportDate: '2026-08-20', mimeType: 'audio/webm;codecs=opus' }).mimeType)
+    expect(createDailyReportSchema.parse({ childId: CHILD, reportDate: '2026-08-20', mimeType: 'audio/webm;codecs=opus', sizeBytes: 1000 }).mimeType)
       .toBe('audio/webm');
     // Safari
-    expect(createDailyReportSchema.parse({ childId: CHILD, reportDate: '2026-08-20', mimeType: 'audio/mp4' }).mimeType)
+    expect(createDailyReportSchema.parse({ childId: CHILD, reportDate: '2026-08-20', mimeType: 'audio/mp4', sizeBytes: 1000 }).mimeType)
       .toBe('audio/mp4');
+  });
+
+  test('accepts sizeBytes within the cap (optional for older app versions)', () => {
+    const base = { childId: CHILD, reportDate: '2026-08-20', mimeType: 'audio/webm' };
+    expect(createDailyReportSchema.parse(base).sizeBytes).toBeUndefined();
+    expect(() => createDailyReportSchema.parse({ ...base, sizeBytes: null })).toThrow();
+    expect(() => createDailyReportSchema.parse({ ...base, sizeBytes: 0 })).toThrow();
+    expect(() => createDailyReportSchema.parse({ ...base, sizeBytes: 100 * 1024 * 1024 + 1 })).toThrow();
+    expect(createDailyReportSchema.parse({ ...base, sizeBytes: 100 * 1024 * 1024 }).sizeBytes).toBe(100 * 1024 * 1024);
   });
 
   test('rejects non-audio uploads', () => {
     expect(() =>
-      createDailyReportSchema.parse({ childId: CHILD, reportDate: '2026-08-20', mimeType: 'video/mp4' }),
+      createDailyReportSchema.parse({ childId: CHILD, reportDate: '2026-08-20', mimeType: 'video/mp4', sizeBytes: 1000 }),
     ).toThrow();
     expect(() =>
       createDailyReportSchema.parse({ childId: CHILD, reportDate: '2026-08-20', mimeType: 'application/pdf' }),

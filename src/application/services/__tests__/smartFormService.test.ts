@@ -14,6 +14,7 @@ import { S3StorageService } from '../../../infrastructure/storage/S3StorageServi
 import { ConsolidatedReportService } from '../ConsolidatedReportService';
 import {
   MAX_PAGES_PER_PARSE_BATCH,
+  MAX_SMART_FORM_BYTES,
   SmartFormService,
   sanitizeExtractedBatch,
 } from '../SmartFormService';
@@ -93,8 +94,9 @@ function makeHarness() {
 
   const storage = {
     getUploadUrl: jest.fn().mockImplementation((key: string) => Promise.resolve(`https://s3.test/put/${key}`)),
+    getUnsizedUploadUrl: jest.fn().mockImplementation((key: string) => Promise.resolve(`https://s3.test/put/${key}`)),
     getDownloadUrl: jest.fn().mockImplementation((key: string) => Promise.resolve(`https://s3.test/get/${key}`)),
-    getObjectBuffer: jest.fn().mockResolvedValue(Buffer.from('fake-jpeg-bytes')),
+    getObjectBufferCapped: jest.fn().mockResolvedValue(Buffer.from('fake-jpeg-bytes')),
     deleteObject: jest.fn().mockResolvedValue(undefined),
   } as unknown as jest.Mocked<S3StorageService>;
 
@@ -185,6 +187,7 @@ describe('SmartFormService', () => {
           sourceFilename: '../../secret name.pdf',
           sourceMime: 'application/pdf',
           pageCount: 3,
+          sizeBytes: 2 * 1024 * 1024,
           acroformFields: [{ name: 'nome_aluno', type: 'text' }],
         },
         USER_ID,
@@ -193,7 +196,13 @@ describe('SmartFormService', () => {
       expect(res.sourceUploadUrl).toContain('source.pdf');
       expect(res.sourceUploadUrl).not.toContain('secret name');
       expect(res.pageUploadUrls).toHaveLength(3);
-      expect(storage.getUploadUrl).toHaveBeenCalledTimes(4);
+      expect(storage.getUploadUrl).toHaveBeenCalledTimes(1);
+      expect(storage.getUploadUrl).toHaveBeenCalledWith(
+        expect.stringContaining('source.pdf'),
+        'application/pdf',
+        2 * 1024 * 1024,
+      );
+      expect(storage.getUnsizedUploadUrl).toHaveBeenCalledTimes(3);
       expect(res.template.getHasAcroform()).toBe(true);
 
       const serialized = res.template.toJSON() as Record<string, unknown>;
@@ -217,6 +226,7 @@ describe('SmartFormService', () => {
           sourceFilename: 'ficha.png',
           sourceMime: 'image/png',
           pageCount: 4,
+          sizeBytes: 500 * 1024,
         },
         USER_ID,
       );
@@ -224,11 +234,28 @@ describe('SmartFormService', () => {
       expect(res.template.getPageCount()).toBe(1);
       expect(res.pageUploadUrls).toEqual([]);
     });
+
+    it('rejects a declared source size over the 25MB cap', async () => {
+      const { service, repo } = makeHarness();
+      await expect(
+        service.requestTemplateUpload(
+          {
+            title: 'Grande',
+            sourceFilename: 'grande.pdf',
+            sourceMime: 'application/pdf',
+            pageCount: 1,
+            sizeBytes: 25 * 1024 * 1024 + 1,
+          },
+          USER_ID,
+        ),
+      ).rejects.toThrow('25 MB');
+      expect(repo.saveTemplate).not.toHaveBeenCalled();
+    });
   });
 
   describe('getTemplateWithAdvance (stepped claim-and-poll)', () => {
     it('claims up to 3 pages per poll batch and merges into schema_json until ready', async () => {
-      const { service, repo, bedrockSend } = makeHarness();
+      const { service, repo, bedrockSend, storage } = makeHarness();
       const batch1Template = makeTemplate({ pageCount: 5, parsedPagesCount: 0, status: 'parsing' });
 
       repo.findTemplateById.mockResolvedValue(batch1Template);
@@ -269,6 +296,8 @@ describe('SmartFormService', () => {
       const afterBatch1 = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
 
       expect(afterBatch1.getParsedPagesCount()).toBe(MAX_PAGES_PER_PARSE_BATCH);
+      // Page reads go through the capped read, never the unbounded getObjectBuffer.
+      expect(storage.getObjectBufferCapped).toHaveBeenCalledWith(expect.any(String), MAX_SMART_FORM_BYTES);
       expect(afterBatch1.getStatus()).toBe('parsing');
       expect(afterBatch1.getSchemaJson()?.sections).toHaveLength(1);
       expect(repo.finishParsingBatch).toHaveBeenCalledWith(

@@ -93,7 +93,7 @@ describe('DocumentService', () => {
     const service = makeService({ childBelongsToUser: false });
     await expect(
       service.requestUpload(
-        { childId: CHILD_ID, title: 'Laudo', mimeType: 'application/pdf' },
+        { childId: CHILD_ID, title: 'Laudo', mimeType: 'application/pdf', sizeBytes: 1000 },
         USER_ID,
       ),
     ).rejects.toThrow(NotFoundError);
@@ -106,6 +106,7 @@ describe('DocumentService', () => {
       childId: CHILD_ID,
       title: 'Laudo',
       mimeType: 'application/pdf',
+      sizeBytes: 1000,
       description: 'desc',
     };
     await service.requestUpload(payload, USER_ID);
@@ -118,7 +119,7 @@ describe('DocumentService', () => {
     const repo = makeRepo({ save: jest.fn().mockResolvedValue(doc) });
     const service = makeService({ repo });
     const result = await service.requestUpload(
-      { childId: CHILD_ID, title: 'Laudo', mimeType: 'application/pdf' },
+      { childId: CHILD_ID, title: 'Laudo', mimeType: 'application/pdf', sizeBytes: 1000 },
       USER_ID,
     );
     expect(result.document).toBeInstanceOf(Document);
@@ -130,7 +131,7 @@ describe('DocumentService', () => {
     const service = makeService({ repo });
     const expiresAt = new Date('2025-12-31T00:00:00.000Z');
     await service.requestUpload(
-      { childId: CHILD_ID, title: 'Laudo', mimeType: 'application/pdf', expiresAt },
+      { childId: CHILD_ID, title: 'Laudo', mimeType: 'application/pdf', sizeBytes: 1000, expiresAt },
       USER_ID,
     );
     const saveArg = (repo.save as jest.Mock).mock.calls[0][0];
@@ -141,7 +142,7 @@ describe('DocumentService', () => {
     const repo = makeRepo();
     const service = makeService({ repo });
     await service.requestUpload(
-      { childId: CHILD_ID, title: 'Laudo', mimeType: 'application/pdf' },
+      { childId: CHILD_ID, title: 'Laudo', mimeType: 'application/pdf', sizeBytes: 1000 },
       USER_ID,
     );
     const saveArg = (repo.save as jest.Mock).mock.calls[0][0];
@@ -152,10 +153,10 @@ describe('DocumentService', () => {
     const storage = makeStorage();
     const service = makeService({ storage });
     await service.requestUpload(
-      { childId: CHILD_ID, title: 'Laudo', mimeType: 'image/png' },
+      { childId: CHILD_ID, title: 'Laudo', mimeType: 'image/png', sizeBytes: 1000 },
       USER_ID,
     );
-    expect(storage.getUploadUrl).toHaveBeenCalledWith(expect.any(String), 'image/png');
+    expect(storage.getUploadUrl).toHaveBeenCalledWith(expect.any(String), 'image/png', 1000);
   });
 
   test('getDownloadUrl returns the URL from storage keyed off the document storageKey', async () => {

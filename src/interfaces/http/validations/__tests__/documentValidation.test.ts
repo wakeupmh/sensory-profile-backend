@@ -26,6 +26,7 @@ function makeUploadPayload(overrides: Record<string, unknown> = {}): Record<stri
     childId: VALID_CHILD_ID,
     title: 'Laudo neurológico',
     mimeType: 'application/pdf',
+    sizeBytes: 1_000_000,
     ...overrides,
   };
 }
@@ -96,6 +97,26 @@ describe('requestUploadSchema', () => {
       makeUploadPayload({ sizeBytes: 50 * 1024 * 1024 + 1 }),
     );
     expect(result.success).toBe(false);
+  });
+
+  test('sizeBytes exactly 50MB passes', () => {
+    const result = requestUploadSchema.safeParse(
+      makeUploadPayload({ sizeBytes: 50 * 1024 * 1024 }),
+    );
+    expect(result.success).toBe(true);
+  });
+
+  test('missing sizeBytes is rejected', () => {
+    const { sizeBytes: _omit, ...payload } = makeUploadPayload();
+    expect(requestUploadSchema.safeParse(payload).success).toBe(false);
+  });
+
+  test('null sizeBytes is rejected', () => {
+    expect(requestUploadSchema.safeParse(makeUploadPayload({ sizeBytes: null })).success).toBe(false);
+  });
+
+  test.each([0, -1, 1.5])('non-positive or non-integer sizeBytes %p is rejected', (sizeBytes) => {
+    expect(requestUploadSchema.safeParse(makeUploadPayload({ sizeBytes })).success).toBe(false);
   });
 
   test('non-uuid childId is rejected', () => {

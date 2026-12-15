@@ -219,10 +219,9 @@ export class PrescriptionReaderService {
       throw new ValidationError('Arquivo grande demais para leitura de receita');
     }
 
-    const buffer = await this.storage.getObjectBuffer(storageKey);
-    if (buffer.length > MAX_PRESCRIPTION_BYTES) {
-      throw new ValidationError('Arquivo grande demais para leitura de receita');
-    }
+    // The declared size above is only a fast path; the capped read enforces
+    // the limit against the stored object before it is buffered.
+    const buffer = await this.storage.getObjectBufferCapped(storageKey, MAX_PRESCRIPTION_BYTES);
 
     const data = buffer.toString('base64');
     const fileBlock =

@@ -1,6 +1,12 @@
-import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
+import {
+  S3Client,
+  PutObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  DeleteObjectCommand,
+} from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { ServiceUnavailableError } from '../utils/errors/CustomErrors';
+import { ServiceUnavailableError, ValidationError } from '../utils/errors/CustomErrors';
 
 const UPLOAD_URL_TTL_SECONDS = 5 * 60; // 5 minutes to start the PUT
 // Exported so callers that report an expiry to the client (e.g. the LGPD
@@ -43,12 +49,42 @@ export class S3StorageService {
     return bucket;
   }
 
-  async getUploadUrl(key: string, contentType: string, contentLength?: number): Promise<string> {
+  /**
+   * Presigned PUT for a client upload. `contentLength` is the size the client
+   * declared; it is always set on the command and `content-length` is kept in
+   * the signed headers, so S3 rejects any PUT whose body length differs from
+   * the declared size (a bare presign does not bind the size at all).
+   *
+   * `content-type` is deliberately NOT signed: the voice-note clients send
+   * codec-suffixed types (e.g. `audio/webm;codecs=opus`) that the backend
+   * normalizes before signing, and signing it would make those PUTs fail.
+   */
+  async getUploadUrl(key: string, contentType: string, contentLength: number): Promise<string> {
+    if (!Number.isInteger(contentLength) || contentLength <= 0) {
+      throw new ValidationError('Tamanho do arquivo inválido');
+    }
     const command = new PutObjectCommand({
       Bucket: this.getBucket(),
       Key: key,
       ContentType: contentType,
-      ...(contentLength !== undefined ? { ContentLength: contentLength } : {}),
+      ContentLength: contentLength,
+    });
+    return getSignedUrl(this.getClient(), command, {
+      expiresIn: UPLOAD_URL_TTL_SECONDS,
+      signableHeaders: new Set(['content-length']),
+    });
+  }
+
+  /**
+   * Presigned PUT with no declared size. Only for uploads whose size the
+   * client does not report (smart-form page images); nothing on the URL
+   * bounds the body, so the read path must enforce the cap instead.
+   */
+  async getUnsizedUploadUrl(key: string, contentType: string): Promise<string> {
+    const command = new PutObjectCommand({
+      Bucket: this.getBucket(),
+      Key: key,
+      ContentType: contentType,
     });
     return getSignedUrl(this.getClient(), command, { expiresIn: UPLOAD_URL_TTL_SECONDS });
   }
@@ -104,6 +140,8 @@ export class S3StorageService {
   /**
    * Reads a binary object into memory (used for feeding uploaded smart-form
    * page images or small PDFs into Bedrock Claude multimodal calls).
+   * Unbounded: only call on backend-generated objects. For anything a user
+   * uploaded, use getObjectBufferCapped.
    */
   async getObjectBuffer(key: string): Promise<Buffer> {
     const command = new GetObjectCommand({
@@ -114,5 +152,36 @@ export class S3StorageService {
     if (!response.Body) throw new Error(`Empty S3 object: ${key}`);
     const bytes = await response.Body.transformToByteArray();
     return Buffer.from(bytes);
+  }
+
+  /**
+   * Reads a user-uploaded object into memory, refusing anything over
+   * `maxBytes`. The declared size is not trusted (the presigned PUT used to
+   * leave it unbound), so this HEADs first and rejects without downloading
+   * when the stored object is too large, then also counts bytes while
+   * streaming in case the stored length is missing or wrong.
+   */
+  async getObjectBufferCapped(key: string, maxBytes: number): Promise<Buffer> {
+    const bucket = this.getBucket();
+    const head = await this.getClient().send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+    if (head.ContentLength !== undefined && head.ContentLength > maxBytes) {
+      throw new ValidationError('Arquivo grande demais');
+    }
+
+    const response = await this.getClient().send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+    if (!response.Body) throw new Error(`Empty S3 object: ${key}`);
+
+    const chunks: Buffer[] = [];
+    let total = 0;
+    const body = response.Body as AsyncIterable<Uint8Array> & { destroy?: () => void };
+    for await (const chunk of body) {
+      total += chunk.byteLength;
+      if (total > maxBytes) {
+        body.destroy?.();
+        throw new ValidationError('Arquivo grande demais');
+      }
+      chunks.push(Buffer.from(chunk));
+    }
+    return Buffer.concat(chunks, total);
   }
 }

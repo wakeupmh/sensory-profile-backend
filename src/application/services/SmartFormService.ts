@@ -232,7 +232,7 @@ export interface RequestTemplateUploadPayload {
   sourceFilename: string;
   sourceMime: string;
   pageCount: number;
-  sizeBytes?: number | null;
+  sizeBytes: number;
   acroformFields?: AcroformFieldDescriptor[];
 }
 
@@ -320,7 +320,7 @@ export class SmartFormService extends BaseDomainService<
     if (!ext) {
       throw new ValidationError('Tipo de arquivo não suportado (use PDF, JPEG, PNG ou WebP)');
     }
-    if (payload.sizeBytes != null && payload.sizeBytes > MAX_SMART_FORM_BYTES) {
+    if (payload.sizeBytes > MAX_SMART_FORM_BYTES) {
       throw new ValidationError('Arquivo excede o limite de 25 MB');
     }
 
@@ -342,8 +342,11 @@ export class SmartFormService extends BaseDomainService<
       : null;
 
     const [sourceUploadUrl, pageUploadUrls] = await Promise.all([
-      this.storage.getUploadUrl(sourceS3Key, normalizedMime, payload.sizeBytes ?? undefined),
-      Promise.all(pageS3Keys.map((key) => this.storage.getUploadUrl(key, 'image/jpeg'))),
+      this.storage.getUploadUrl(sourceS3Key, normalizedMime, payload.sizeBytes),
+      // Page images are uploaded by the client without a declared size, so
+      // their PUTs are not size-bound; the read side caps each page instead
+      // (see getObjectBufferCapped in extractPagesBatch).
+      Promise.all(pageS3Keys.map((key) => this.storage.getUnsizedUploadUrl(key, 'image/jpeg'))),
     ]);
 
     const template = await this.smartFormRepo.saveTemplate({
@@ -636,7 +639,9 @@ export class SmartFormService extends BaseDomainService<
 
     if (pageKeys.length > 0) {
       const sliceKeys = pageKeys.slice(startPageIdx, endPageIdx);
-      const buffers = await Promise.all(sliceKeys.map((k) => this.storage.getObjectBuffer(k)));
+      const buffers = await Promise.all(
+        sliceKeys.map((k) => this.storage.getObjectBufferCapped(k, MAX_SMART_FORM_BYTES)),
+      );
       for (let i = 0; i < buffers.length; i++) {
         contentBlocks.push({
           type: 'text',
@@ -652,7 +657,7 @@ export class SmartFormService extends BaseDomainService<
         });
       }
     } else if (template.getSourceMime().startsWith('image/')) {
-      const buffer = await this.storage.getObjectBuffer(template.getSourceS3Key());
+      const buffer = await this.storage.getObjectBufferCapped(template.getSourceS3Key(), MAX_SMART_FORM_BYTES);
       contentBlocks.push({
         type: 'text',
         text: `Página 1 de 1:`,
@@ -666,7 +671,7 @@ export class SmartFormService extends BaseDomainService<
         },
       });
     } else {
-      const buffer = await this.storage.getObjectBuffer(template.getSourceS3Key());
+      const buffer = await this.storage.getObjectBufferCapped(template.getSourceS3Key(), MAX_SMART_FORM_BYTES);
       contentBlocks.push({
         type: 'document',
         source: {

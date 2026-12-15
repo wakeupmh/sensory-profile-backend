@@ -28,11 +28,17 @@ export const audioMimeSchema = z
     message: 'Formato de áudio não suportado',
   });
 
+/** A full day's recording: 100MB is roughly an hour of compressed audio. */
+export const MAX_DAILY_REPORT_BYTES = 100 * 1024 * 1024;
+
 export const createDailyReportSchema = z.object({
   childId: z.string().uuid(),
   // Plain date, not a timestamp: the report is "o dia 12", not an instant.
   reportDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data deve estar no formato YYYY-MM-DD'),
   mimeType: audioMimeSchema,
+  // Opcional por compatibilidade com apps ainda em cache: o áudio é lido pelo
+  // Transcribe, não pela API, então sem tamanho não há risco de memória.
+  sizeBytes: z.number().int().positive().max(MAX_DAILY_REPORT_BYTES).optional(),
 });
 
 export const listDailyReportsSchema = z.object({

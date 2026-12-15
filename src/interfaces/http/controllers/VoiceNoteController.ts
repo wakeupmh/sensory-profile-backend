@@ -11,10 +11,10 @@ export class VoiceNoteController {
 
   create = asyncHandler(async (req: Request, res: Response): Promise<void> => {
     const userId = requireUserId(req);
-    const { mimeType } = createVoiceNoteSchema.parse(req.body);
+    const { mimeType, sizeBytes } = createVoiceNoteSchema.parse(req.body);
     logger.info(`[voiceNote.create] userId=${userId}`);
 
-    const { note, uploadUrl } = await this.service.createDraft(userId, mimeType);
+    const { note, uploadUrl } = await this.service.createDraft(userId, mimeType, sizeBytes);
     jsonResponse(res, { note, uploadUrl }, 201);
   });
 
