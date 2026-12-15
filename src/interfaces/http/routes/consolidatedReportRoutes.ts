@@ -9,14 +9,14 @@ import { AiSummaryHistoryService } from '../../../application/services/AiSummary
 import { ConsolidatedReportController } from '../controllers/ConsolidatedReportController';
 import { AiInsightsController } from '../controllers/AiInsightsController';
 import { perUserLimiter } from '../middleware/rateLimiters';
-import { domainRouter } from './domainRouter';
+import { accessLogService, domainRouter } from './domainRouter';
 
 // Module-level DI
 const reportShareRepo = new PgReportShareRepository();
 const consolidatedService = new ConsolidatedReportService(pool);
 const shareService = new ReportShareService(reportShareRepo, consolidatedService, pool);
 const aiService = new AISummaryService(consolidatedService);
-const controller = new ConsolidatedReportController(consolidatedService, shareService, aiService);
+const controller = new ConsolidatedReportController(consolidatedService, shareService, aiService, accessLogService);
 
 const aiSummaryRepo = new PgAiSummaryRepository();
 const aiHistoryService = new AiSummaryHistoryService(aiSummaryRepo, aiService);

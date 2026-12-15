@@ -41,7 +41,7 @@ export const requestTemplateUploadSchema = z.object({
       { message: 'Tipo de arquivo não suportado (use PDF, JPEG, PNG ou WebP)' },
     ),
   pageCount: z.number().int().min(1).max(MAX_SMART_FORM_PAGES).default(1),
-  sizeBytes: z.number().int().positive().max(MAX_SMART_FORM_BYTES).nullable().optional(),
+  sizeBytes: z.number().int().positive().max(MAX_SMART_FORM_BYTES),
   acroformFields: z.array(acroformFieldDescriptorSchema).max(300).optional(),
 });
 

@@ -83,7 +83,7 @@ describe('VoiceNoteService', () => {
     const { storage, transcription } = makeCollaborators();
     const service = new VoiceNoteService(pool, storage, transcription);
 
-    const { uploadUrl } = await service.createDraft(USER, 'audio/webm');
+    const { uploadUrl } = await service.createDraft(USER, 'audio/webm', 1000);
 
     expect(uploadUrl).toBe('https://s3.example/upload');
     const [key] = (storage.getUploadUrl as jest.Mock).mock.calls[0];

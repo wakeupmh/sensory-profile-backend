@@ -129,6 +129,14 @@ describe('ErrorHandler — U4 & S11', () => {
       expect(sanitizeUrlForLogging('/api/shared/notes?childId=1')).toBe('/api/shared/notes');
     });
 
+    test('redacts /public/:token and /calendar/:token.ics', () => {
+      expect(sanitizeUrlForLogging('/calendar/abcDEF123.ics')).toBe('/calendar/[REDACTED]');
+      expect(sanitizeUrlForLogging('/api/about/public/tok-1')).toBe('/api/about/public/[REDACTED]');
+      expect(sanitizeUrlForLogging('/api/smart-forms/parts/public/tok-2')).toBe(
+        '/api/smart-forms/parts/public/[REDACTED]',
+      );
+    });
+
     test('handles undefined or null rawUrl without throwing', () => {
       expect(sanitizeUrlForLogging(undefined)).toBe('/');
       expect(sanitizeUrlForLogging(null)).toBe('/');

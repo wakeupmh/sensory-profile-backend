@@ -58,7 +58,11 @@ export class VoiceNoteService {
     private readonly transcription: TranscriptionService,
   ) {}
 
-  async createDraft(userId: string, mimeType: string): Promise<{ note: VoiceNote; uploadUrl: string }> {
+  async createDraft(
+    userId: string,
+    mimeType: string,
+    sizeBytes: number | undefined,
+  ): Promise<{ note: VoiceNote; uploadUrl: string }> {
     const id = uuidv7();
     const extension = mimeToAudioExtension(mimeType);
     const audioKey = `voice-notes/${userId}/${id}/audio.${extension}`;
@@ -71,7 +75,9 @@ export class VoiceNoteService {
 
     return {
       note: toVoiceNote(result.rows[0] as VoiceNoteRow),
-      uploadUrl: await this.storage.getUploadUrl(audioKey, mimeType),
+      uploadUrl: sizeBytes
+        ? await this.storage.getUploadUrl(audioKey, mimeType, sizeBytes)
+        : await this.storage.getUnsizedUploadUrl(audioKey, mimeType),
     };
   }
 

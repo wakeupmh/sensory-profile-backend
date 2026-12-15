@@ -2,7 +2,7 @@ import { Router } from 'express';
 import pool from '../../../infrastructure/database/connection';
 import { SmartFormPartService } from '../../../application/services/SmartFormPartService';
 import { SmartFormPartController } from '../controllers/SmartFormPartController';
-import { domainRouter } from './domainRouter';
+import { accessLogService, domainRouter } from './domainRouter';
 
 /** Mounts the routes; exported so tests can mount them with their own service. */
 export function buildSmartFormPartRouter(controller: SmartFormPartController): Router {
@@ -20,4 +20,4 @@ export function buildSmartFormPartRouter(controller: SmartFormPartController): R
   return router;
 }
 
-export default buildSmartFormPartRouter(new SmartFormPartController(new SmartFormPartService(pool)));
+export default buildSmartFormPartRouter(new SmartFormPartController(new SmartFormPartService(pool), accessLogService));

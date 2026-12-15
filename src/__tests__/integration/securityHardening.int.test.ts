@@ -5,8 +5,8 @@
 import { Pool } from 'pg';
 import { randomUUID } from 'crypto';
 
-const CHILD = '11111111-1111-1111-1111-111111111111';
-const doc = (mimeType: string) => ({ childId: CHILD, title: 'x', mimeType });
+const CHILD = '11111111-1111-4111-8111-111111111111';
+const doc = (mimeType: string) => ({ childId: CHILD, title: 'x', mimeType, sizeBytes: 1000 });
 import { requestUploadSchema } from 'interfaces/http/validations/documentValidation';
 import { requestAttachmentUploadSchema } from 'interfaces/http/validations/logAttachmentValidation';
 import { isRelaxedEnvironment } from 'interfaces/http/middleware/rateLimiters';
@@ -20,13 +20,13 @@ afterAll(async () => {
 describe('SVG não é aceito como imagem', () => {
   test('rejects a scriptable SVG that the image/ prefix would otherwise allow', () => {
     expect(() => requestUploadSchema.parse(doc('image/svg+xml'))).toThrow();
-    expect(() => requestAttachmentUploadSchema.parse({ mimeType: 'image/svg+xml' })).toThrow();
+    expect(() => requestAttachmentUploadSchema.parse({ mimeType: 'image/svg+xml', sizeBytes: 1000 })).toThrow();
     // Com parâmetro e caixa alta — a checagem não pode ser contornada assim.
-    expect(() => requestAttachmentUploadSchema.parse({ mimeType: 'IMAGE/SVG+XML; charset=utf-8' })).toThrow();
+    expect(() => requestAttachmentUploadSchema.parse({ mimeType: 'IMAGE/SVG+XML; charset=utf-8', sizeBytes: 1000 })).toThrow();
   });
 
   test('still accepts the image types the app actually uses', () => {
-    expect(requestAttachmentUploadSchema.parse({ mimeType: 'image/jpeg' }).mimeType).toBe('image/jpeg');
+    expect(requestAttachmentUploadSchema.parse({ mimeType: 'image/jpeg', sizeBytes: 1000 }).mimeType).toBe('image/jpeg');
     expect(requestUploadSchema.parse(doc('application/pdf')).mimeType).toBe('application/pdf');
   });
 });

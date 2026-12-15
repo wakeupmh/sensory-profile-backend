@@ -9,10 +9,11 @@ import { PgAnamneseShareRepository } from '../../../infrastructure/repositories/
 import { ResourceShareController } from '../controllers/ResourceShareController';
 import { AnamneseNotFoundError } from '../../../infrastructure/utils/errors/CustomErrors';
 import { professionalRepository } from './professionalRoutes';
+import { accessLogService } from './domainRouter';
 
 const anamneseRepository = new PgAnamneseRepository();
 const anamneseService = new AnamneseService(anamneseRepository);
-const anamneseController = new AnamneseController(anamneseService);
+const anamneseController = new AnamneseController(anamneseService, accessLogService);
 
 const anamneseShareRepository = new PgAnamneseShareRepository();
 const anamneseShareService = new ResourceShareService(

@@ -3,6 +3,8 @@ import { AiSummary } from '../entities/AiSummary';
 export interface AiSummaryCreateInput {
   id: string;
   userId: string;
+  /** `sub` de quem gerou, quando difere do dono (`userId`). Omitido vira NULL. */
+  authorUserId?: string | null;
   childId: string;
   periodFrom: Date;
   periodTo: Date;

@@ -4,6 +4,7 @@ import logger from '../../../infrastructure/utils/logger';
 import { ConsolidatedReportService } from '../../../application/services/ConsolidatedReportService';
 import { ReportShareService } from '../../../application/services/ReportShareService';
 import { AISummaryService } from '../../../application/services/AISummaryService';
+import { PublicReadRecorder } from '../../../application/services/AccessLogService';
 import {
   getSummaryQuerySchema,
   createShareSchema,
@@ -18,6 +19,7 @@ export class ConsolidatedReportController {
     private readonly consolidatedService: ConsolidatedReportService,
     private readonly shareService: ReportShareService,
     private readonly aiService: AISummaryService,
+    private readonly publicReads: PublicReadRecorder,
   ) {}
 
   getSummary = asyncHandler(async (req: Request, res: Response) => {
@@ -70,8 +72,9 @@ export class ConsolidatedReportController {
 
   getSharedSummary = asyncHandler(async (req: Request, res: Response) => {
     const { token } = req.params;
-    logger.info(`[consolidatedReport.getSharedSummary] token=${token.slice(0, 4)}...${token.slice(-4)}`);
-    const summary = await this.shareService.getSharedSummary(token);
+    logger.info('[consolidatedReport.getSharedSummary]');
+    const { summary, shareId, childId } = await this.shareService.openSharedSummary(token);
+    await this.publicReads.recordPublicRead({ resourceType: 'report_shares', resourceId: shareId, childId });
     jsonResponse(res, summary);
   });
 

@@ -4,8 +4,9 @@ import { authMiddleware } from '../middleware/authMiddleware';
 import { perUserLimiter } from '../middleware/rateLimiters';
 import { CalendarFeedService } from '../../../application/services/CalendarFeedService';
 import { CalendarFeedController } from '../controllers/CalendarFeedController';
+import { accessLogService } from './domainRouter';
 
-const controller = new CalendarFeedController(new CalendarFeedService(pool));
+const controller = new CalendarFeedController(new CalendarFeedService(pool), accessLogService);
 
 /** Gerenciar o link: autenticado, na conta do titular. Montado em /api/calendar-feed. */
 export const calendarFeedApiRouter = Router();

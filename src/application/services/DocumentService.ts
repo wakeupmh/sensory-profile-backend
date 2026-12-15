@@ -16,7 +16,7 @@ export interface RequestUploadPayload {
   title: string;
   description?: string | null;
   mimeType: string;
-  sizeBytes?: number | null;
+  sizeBytes: number;
   resourceType?: string | null;
   resourceId?: string | null;
   expiresAt?: Date | null;
@@ -52,7 +52,7 @@ export class DocumentService extends BaseDomainService<
     // path-traversal/odd-character issues in S3 keys entirely.
     const storageKey = `documents/${userId}/${payload.childId}/${id}`;
 
-    const uploadUrl = await this.storage.getUploadUrl(storageKey, payload.mimeType);
+    const uploadUrl = await this.storage.getUploadUrl(storageKey, payload.mimeType, payload.sizeBytes);
 
     // ponytail: orphan-row leak — the metadata row is created before the client
     // PUTs the file to S3. If the upload never completes, the row points at a
@@ -68,7 +68,7 @@ export class DocumentService extends BaseDomainService<
       description: payload.description ?? null,
       storageKey,
       mimeType: payload.mimeType,
-      sizeBytes: payload.sizeBytes ?? null,
+      sizeBytes: payload.sizeBytes,
       resourceType: payload.resourceType ?? null,
       resourceId: payload.resourceId ?? null,
       expiresAt: payload.expiresAt ?? null,

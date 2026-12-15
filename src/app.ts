@@ -63,8 +63,10 @@ export function createApp(dbPool: Pool = pool): express.Express {
   app.use(requestLogger);
 
   // Body parsing middleware
-  app.use(express.json({ limit: '10mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+  // Arquivos vão direto para o S3 (URL pré-assinada); JSON grande aqui só
+  // amplia o custo de validação. 2mb cobre assinaturas e formulários longos.
+  app.use(express.json({ limit: '2mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
   // Security middleware
   app.use(cors({

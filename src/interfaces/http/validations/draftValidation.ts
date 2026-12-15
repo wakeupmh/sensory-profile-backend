@@ -4,7 +4,7 @@ import { ValidationError } from '../../../infrastructure/utils/errors/CustomErro
 const FORM_TYPES = ['sensory_assessment', 'anamnese'] as const;
 
 export const upsertDraftSchema = z.object({
-  payload: z.record(z.unknown()).default({}).refine(
+  payload: z.record(z.string(), z.unknown()).default({}).refine(
     (val) => JSON.stringify(val).length <= 100_000,
     { message: 'Draft payload exceeds 100KB limit' }
   ),

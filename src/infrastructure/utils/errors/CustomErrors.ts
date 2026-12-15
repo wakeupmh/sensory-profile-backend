@@ -88,8 +88,13 @@ export class ChildNotFoundError extends NotFoundError {
   }
 }
 
+/**
+ * Sem `id` de propósito quando a busca é por link compartilhado: o token é
+ * credencial, e a mensagem de erro vai para o log (ErrorHandler). Nunca passe
+ * um share token aqui.
+ */
 export class AnamneseNotFoundError extends NotFoundError {
-  constructor(id: string, cause?: Error) {
+  constructor(id?: string, cause?: Error) {
     super('Anamnese', id, cause);
   }
 }

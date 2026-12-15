@@ -1,6 +1,6 @@
 import { v7 as uuidv7 } from 'uuid';
 import pool from '../database/connection';
-import { AccessLog, AccessLogProps, AccessLogAction } from '../../domain/entities/AccessLog';
+import { AccessLog, AccessLogProps, AccessLogAction, AccessLogVia } from '../../domain/entities/AccessLog';
 import {
   AccessLogRepository,
   AccessLogCreateInput,
@@ -11,7 +11,8 @@ export class PgAccessLogRepository implements AccessLogRepository {
   private mapRow(row: Record<string, unknown>): AccessLog {
     const props = {
       id: row.id as string,
-      actorUserId: row.actor_user_id as string,
+      actorUserId: (row.actor_user_id as string | null) ?? null,
+      via: (row.via as AccessLogVia | null) ?? null,
       professionalId: (row.professional_id as string | null) ?? null,
       childId: (row.child_id as string | null) ?? null,
       resourceType: row.resource_type as string,
@@ -25,11 +26,12 @@ export class PgAccessLogRepository implements AccessLogRepository {
 
   async record(input: AccessLogCreateInput): Promise<void> {
     await pool.query(
-      `INSERT INTO access_logs (id, actor_user_id, professional_id, child_id, resource_type, resource_id, action)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      `INSERT INTO access_logs (id, actor_user_id, via, professional_id, child_id, resource_type, resource_id, action)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
       [
         uuidv7(),
-        input.actorUserId,
+        input.actorUserId ?? null,
+        input.via ?? null,
         input.professionalId ?? null,
         input.childId ?? null,
         input.resourceType,

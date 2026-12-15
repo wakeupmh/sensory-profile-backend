@@ -66,7 +66,7 @@ function makePool(config: PoolConfig = {}) {
   const query = jest.fn().mockImplementation((sql: string, params: unknown[] = []) => {
     calls.push({ sql, params });
     if (sql.includes('FROM children')) return Promise.resolve({ rows: childOwned ? [{ '?column?': 1 }] : [] });
-    if (sql.includes('SELECT audio_storage_key, transcript_key FROM daily_reports')) {
+    if (sql.includes('SELECT audio_storage_key, transcript_key, author_user_id FROM daily_reports')) {
       return Promise.resolve({ rows: previousKeys });
     }
     if (sql.includes('INSERT INTO daily_reports')) return Promise.resolve({ rows: [{ id: REPORT }] });
@@ -126,7 +126,7 @@ describe('DailyReportService', () => {
     const { storage, transcription, ai } = makeCollaborators();
     const service = new DailyReportService(pool, storage, transcription, ai);
 
-    await expect(service.createDraft(USER, CHILD, '2026-08-20', 'audio/webm')).rejects.toThrow();
+    await expect(service.createDraft(USER, CHILD, '2026-08-20', 'audio/webm', 1000)).rejects.toThrow();
   });
 
   test('createDraft returns an upload URL scoped to the existing report id', async () => {
@@ -134,7 +134,7 @@ describe('DailyReportService', () => {
     const { storage, transcription, ai } = makeCollaborators();
     const service = new DailyReportService(pool, storage, transcription, ai);
 
-    const { report, uploadUrl } = await service.createDraft(USER, CHILD, '2026-08-20', 'audio/webm');
+    const { report, uploadUrl } = await service.createDraft(USER, CHILD, '2026-08-20', 'audio/webm', 1000);
 
     expect(uploadUrl).toBe('https://s3.example/upload');
     expect(report.id).toBe(REPORT);
@@ -152,7 +152,7 @@ describe('DailyReportService', () => {
     const { storage, transcription, ai } = makeCollaborators({ deleteObject });
     const service = new DailyReportService(pool, storage, transcription, ai);
 
-    await service.createDraft(USER, CHILD, '2026-08-20', 'audio/webm');
+    await service.createDraft(USER, CHILD, '2026-08-20', 'audio/webm', 1000);
 
     expect(deleteObject).toHaveBeenCalledWith('old-audio');
     expect(deleteObject).toHaveBeenCalledWith('old-transcript');

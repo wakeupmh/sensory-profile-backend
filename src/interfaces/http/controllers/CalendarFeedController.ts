@@ -5,9 +5,13 @@ import { resolvePublicApiOrigin } from '../../../infrastructure/config/publicApi
 import { asyncHandler } from '../../../infrastructure/utils/errors/ErrorHandler';
 import { jsonResponse } from '../utils/response';
 import { requireOwnUserId } from './controllerUtils';
+import { PublicReadRecorder } from '../../../application/services/AccessLogService';
 
 export class CalendarFeedController {
-  constructor(private readonly service: CalendarFeedService) {}
+  constructor(
+    private readonly service: CalendarFeedService,
+    private readonly publicReads: PublicReadRecorder,
+  ) {}
 
   private feedUrl(req: Request, token: string): string {
     return `${resolvePublicApiOrigin(req)}/calendar/${token}.ics`;
@@ -39,11 +43,12 @@ export class CalendarFeedController {
     const token = file.endsWith('.ics') ? file.slice(0, -'.ics'.length) : '';
     if (!CALENDAR_TOKEN_PATTERN.test(token)) throw new NotFoundError('Calendário');
 
-    const ics = await this.service.buildFeedByToken(token);
-    if (ics === null) throw new NotFoundError('Calendário');
+    const feed = await this.service.openFeedByToken(token);
+    if (feed === null) throw new NotFoundError('Calendário');
+    await this.publicReads.recordPublicRead({ resourceType: 'calendar_feeds', resourceId: feed.feedId, childId: null });
 
     res.set('Content-Type', 'text/calendar; charset=utf-8');
     res.set('Cache-Control', 'private, max-age=900');
-    res.status(200).send(ics);
+    res.status(200).send(feed.ics);
   });
 }

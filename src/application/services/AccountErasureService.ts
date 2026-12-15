@@ -106,6 +106,7 @@ const ACCOUNT_SCOPED_DELETES = [
  * conhecido, não esquecido.
  */
 export const AUTHOR_ATTRIBUTED_TABLES = [
+  'ai_summaries',
   'appointment_questions',
   'child_about_pages',
   'communication_logs',

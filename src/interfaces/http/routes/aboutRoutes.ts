@@ -2,10 +2,10 @@ import { Router } from 'express';
 import pool from '../../../infrastructure/database/connection';
 import { AboutMeService } from '../../../application/services/AboutMeService';
 import { AboutMeController } from '../controllers/AboutMeController';
-import { domainRouter } from './domainRouter';
+import { accessLogService, domainRouter } from './domainRouter';
 
 export const aboutMeService = new AboutMeService(pool);
-export const aboutMeController = new AboutMeController(aboutMeService);
+export const aboutMeController = new AboutMeController(aboutMeService, accessLogService);
 
 /** Monta as rotas; exportado para os testes montarem com um serviço próprio. */
 export function buildAboutRouter(controller: AboutMeController): Router {

@@ -9,6 +9,14 @@ locals {
     "/",
   )
 
+  # Origem da API que o app chama (CSP connect-src). Sem a Function URL (backend
+  # desligado no bootstrap) cai para "https:", o comportamento antigo.
+  api_origin = trimsuffix(coalesce(
+    var.api_origin_override,
+    try(aws_lambda_function_url.backend[0].function_url, null),
+    "https:",
+  ), "/")
+
   cors_origins = distinct(compact(concat([local.frontend_url], var.additional_cors_origins)))
 
   cron_secret = coalesce(var.cron_secret, random_password.cron_secret.result)

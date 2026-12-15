@@ -1,12 +1,16 @@
 import { Request, Response } from 'express';
 import { asyncHandler } from '../../../infrastructure/utils/errors/ErrorHandler';
 import { SmartFormPartService } from '../../../application/services/SmartFormPartService';
+import { PublicReadRecorder } from '../../../application/services/AccessLogService';
 import { assertValidId, requireUserId, UUID_REGEX } from './controllerUtils';
 import { NotFoundError } from '../../../infrastructure/utils/errors/CustomErrors';
 import { jsonResponse } from '../utils/response';
 
 export class SmartFormPartController {
-  constructor(private readonly service: SmartFormPartService) {}
+  constructor(
+    private readonly service: SmartFormPartService,
+    private readonly publicReads: PublicReadRecorder,
+  ) {}
 
   list = asyncHandler(async (req: Request, res: Response) => {
     const { submissionId } = req.params;
@@ -31,7 +35,9 @@ export class SmartFormPartController {
   /** GET /public/:token: whoever has the link, no session. */
   getPublic = asyncHandler(async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    jsonResponse(res, await this.service.getPublic(req.params.token ?? ''));
+    const { page, partId, childId } = await this.service.openPublic(req.params.token ?? '');
+    await this.publicReads.recordPublicRead({ resourceType: 'smart_form_parts', resourceId: partId, childId });
+    jsonResponse(res, page);
   });
 
   answerPublic = asyncHandler(async (req: Request, res: Response) => {

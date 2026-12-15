@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 
 
 import { AnamneseService } from '../../../application/services/AnamneseService';
+import { PublicReadRecorder } from '../../../application/services/AccessLogService';
 import {
   createAnamneseSchema,
   updateAnamneseSchema,
@@ -23,7 +24,10 @@ function assertValidShareToken(token: string | undefined): asserts token is stri
 }
 
 export class AnamneseController {
-  constructor(private readonly service: AnamneseService) {}
+  constructor(
+    private readonly service: AnamneseService,
+    private readonly publicReads: PublicReadRecorder,
+  ) {}
 
   list = asyncHandler(async (req: Request, res: Response): Promise<void> => {
     const userId = requireUserId(req);
@@ -106,9 +110,10 @@ export class AnamneseController {
   getByShareToken = asyncHandler(async (req: Request, res: Response): Promise<void> => {
     const { shareToken } = req.params;
     assertValidShareToken(shareToken);
-    logger.info(`[anamnese.share.get] token=${shareToken.slice(0, 6)}…`);
+    logger.info('[anamnese.share.get]');
 
     const anamnese = await this.service.getByShareToken(shareToken);
+    await this.publicReads.recordPublicRead({ resourceType: 'anamneses', resourceId: anamnese.id, childId: null });
 
     jsonResponse(res, anamnese.toJSON());
   });

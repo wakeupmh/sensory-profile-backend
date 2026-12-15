@@ -27,10 +27,16 @@ export class DailyReportController {
    */
   create = asyncHandler(async (req: Request, res: Response): Promise<void> => {
     const userId = requireUserId(req);
-    const { childId, reportDate, mimeType } = createDailyReportSchema.parse(req.body);
+    const { childId, reportDate, mimeType, sizeBytes } = createDailyReportSchema.parse(req.body);
     logger.info(`[dailyReport.create] userId=${userId} childId=${childId} date=${reportDate}`);
 
-    const { report, uploadUrl } = await this.service.createDraft(userId, childId, reportDate, mimeType);
+    const { report, uploadUrl } = await this.service.createDraft(
+      userId,
+      childId,
+      reportDate,
+      mimeType,
+      sizeBytes,
+    );
     jsonResponse(res, { report, uploadUrl }, 201);
   });
 
