@@ -75,6 +75,8 @@ const ACCOUNT_SCOPED_DELETES = [
   `DELETE FROM goal_comments WHERE author_user_id = $1`,
   // "Passar o turno" escritos por esta pessoa: trazem o nome dela na linha.
   `DELETE FROM care_handoffs WHERE author_user_id = $1`,
+  // Link do calendário (.ics): o token dá leitura da agenda das crianças.
+  `DELETE FROM calendar_feeds WHERE user_id = $1`,
   // Por último: as tabelas acima podem ser lidas por triggers/FKs antes disto.
   `DELETE FROM user_profiles WHERE user_id = $1`,
 ] as const;

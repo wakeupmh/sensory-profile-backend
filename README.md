@@ -138,6 +138,7 @@ A infraestrutura e o deploy contínuo estão descritos em [`infra/`](./infra/REA
 - `SUPABASE_URL`: URL do projeto Supabase (autenticação via JWKS, sem tabela local de usuários)
 - `NODE_ENV`: `production`
 - `FRONTEND_URL`: URL do frontend (CloudFront)
+- `PUBLIC_API_URL`: origem pública da API, sem `/api` (ex.: `https://api.exemplo.com.br`), usada para montar o link do calendário (`.ics`). Se ausente, usa o host da própria requisição
 - `AWS_REGION`, `AWS_S3_BUCKET`: resumos e formulários por IA (Bedrock), armazenamento de documentos e áudio (S3) e transcrição (Transcribe)
 - `EMAIL_FROM_ADDRESS`, `CRON_SECRET`: entrega ativa de lembretes por e-mail (SES) e jobs agendados
 - `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`: entrega ativa de lembretes por Web Push
@@ -378,6 +379,10 @@ O feed acima é *pull* — o app precisa ser aberto para ver o que vence. Isto a
 
 ### Busca global
 - `GET /api/search?q=` - Busca por texto livre (mínimo 2 caracteres) em crianças (nome), registros diários (campo `notes`) e documentos (`title`/`description`), tudo escopado ao usuário autenticado (ou ao dono, se delegado). Retorna `{ children, logs, documents }`, até 8 resultados por categoria, cada um com o `childId`/nome da criança para dar contexto no resultado. Não busca o campo `data` (JSONB) estruturado dos registros diários — só o texto livre em `notes`.
+- `GET /api/calendar-feed` - Link do feed de calendário (`.ics`) ativo: `{ url }`, ou `{ url: null }` se não houver. Autenticado (sem delegação).
+- `POST /api/calendar-feed` - Cria um novo link e revoga o anterior (que passa a dar 404). Retorna `{ url }` com `url = ${PUBLIC_API_URL}/calendar/<token>.ics`.
+- `DELETE /api/calendar-feed` - Revoga o link ativo. Responde 204.
+- `GET /calendar/:token.ics` - **Público** (sem sessão; quem tem o link lê). `text/calendar`, com as consultas médicas (de 30 dias atrás a 365 dias à frente, 1 h) e os lembretes pendentes (15 min) das crianças da conta. Títulos discretos: "Consulta · <primeiro nome>" e "Lembrete · <primeiro nome>: <título>"; nome de profissional, especialidade, notas, medicamentos e diagnóstico não entram no feed. Token desconhecido ou revogado: 404. Limite de 60 leituras por IP a cada 15 min.
 
 ## Cálculo de Pontuações
 
