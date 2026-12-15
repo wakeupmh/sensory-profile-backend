@@ -35,28 +35,34 @@ export class GoalProgressService {
     private readonly goalRepo: GoalRepository,
   ) {}
 
+  /**
+   * Devolve a meta (já filtrada pelo escopo de quem pede: dono ou concessão do
+   * care team) e o `user_id` do DONO dela. Os lançamentos são do dono, então
+   * todas as consultas abaixo usam o dono — e não quem pediu, que para um
+   * membro do care team não é dono de nada disto.
+   */
   private async assertGoalOwnership(goalId: string, userId: string) {
     const goal = await this.goalRepo.findById(goalId, userId);
     if (!goal) throw new NotFoundError('Meta', goalId);
-    return goal;
+    return { goal, ownerId: goal.getUserId() };
   }
 
   async list(goalId: string, userId: string): Promise<GoalProgressEntry[]> {
-    await this.assertGoalOwnership(goalId, userId);
-    return this.progressRepo.findAllByGoal(goalId, userId);
+    const { ownerId } = await this.assertGoalOwnership(goalId, userId);
+    return this.progressRepo.findAllByGoal(goalId, ownerId);
   }
 
   async create(goalId: string, payload: CreateGoalProgressPayload, userId: string): Promise<GoalProgressEntry> {
-    await this.assertGoalOwnership(goalId, userId);
+    const { ownerId } = await this.assertGoalOwnership(goalId, userId);
     // Não passa por BaseDomainService, então a mesma derivação de autoria
-    // (ver BaseDomainService.create) é repetida aqui: só grava quando quem
-    // age difere do dono, e vem depois do `...payload` para não poder ser
-    // forjada pelo corpo da requisição.
+    // (ver BaseDomainService.create) é repetida aqui: `user_id` é o DONO da
+    // meta; `author_user_id` só é gravado quando quem age é outra pessoa, e
+    // vem depois do `...payload` para não poder ser forjada pelo corpo.
     const { actingUserId } = currentScope();
-    const authorUserId = actingUserId && actingUserId !== userId ? actingUserId : undefined;
+    const authorUserId = actingUserId && actingUserId !== ownerId ? actingUserId : undefined;
     return this.progressRepo.save({
       id: uuidv7(),
-      userId,
+      userId: ownerId,
       goalId,
       ...payload,
       authorUserId,
@@ -64,18 +70,18 @@ export class GoalProgressService {
   }
 
   async remove(goalId: string, entryId: string, userId: string): Promise<void> {
-    await this.assertGoalOwnership(goalId, userId);
+    const { ownerId } = await this.assertGoalOwnership(goalId, userId);
     // O lançamento não tem `child_id`: só a meta da URL passa pelo escopo de
     // criança, então ele precisa ser dessa meta.
-    const entry = await this.progressRepo.findById(entryId, userId);
-    if (entry?.getGoalId() !== goalId || !(await this.progressRepo.delete(entryId, userId))) {
+    const entry = await this.progressRepo.findById(entryId, ownerId);
+    if (entry?.getGoalId() !== goalId || !(await this.progressRepo.delete(entryId, ownerId))) {
       throw new NotFoundError('Registro de progresso', entryId);
     }
   }
 
   async getSummary(goalId: string, userId: string): Promise<GoalProgressSummary> {
-    const goal = await this.assertGoalOwnership(goalId, userId);
-    const entries = await this.progressRepo.findAllByGoal(goalId, userId);
+    const { goal, ownerId } = await this.assertGoalOwnership(goalId, userId);
+    const entries = await this.progressRepo.findAllByGoal(goalId, ownerId);
     const latest = entries[0] ?? null; // findAllByGoal orders recorded_at DESC
 
     const baselineValue = goal.getBaselineValue();

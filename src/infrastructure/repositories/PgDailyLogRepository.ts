@@ -7,6 +7,7 @@ import {
   DailyLogFilters,
 } from '../../domain/repositories/DailyLogRepository';
 import { col, ColumnsFor, defineTable, read } from './defineTable';
+import { ConflictError } from '../utils/errors/CustomErrors';
 
 const TABLE = defineTable({
   table: 'daily_logs',
@@ -62,11 +63,16 @@ export class PgDailyLogRepository implements DailyLogRepository {
     }
     const inserted = await pool.query(onKeyConflictDoNothing(sql), params);
     if (inserted.rows.length > 0) return this.toEntity(inserted.rows[0]);
-    // Same key already used by this owner: a resend. Return what was stored.
+    // Same key already used by this owner: a resend, but only if it was for
+    // THIS child. The same key on another child is a client bug or a collision,
+    // not a retry, so it is a conflict rather than another child's row.
     const existing = await pool.query(
-      `SELECT * FROM daily_logs WHERE user_id = $1 AND client_request_id = $2`,
-      [input.userId, input.clientRequestId],
+      `SELECT * FROM daily_logs WHERE user_id = $1 AND client_request_id = $2 AND child_id = $3`,
+      [input.userId, input.clientRequestId, input.childId],
     );
+    if (existing.rows.length === 0) {
+      throw new ConflictError('Chave de requisição já usada por outro registro', 'daily_log');
+    }
     return this.toEntity(existing.rows[0]);
   }
 

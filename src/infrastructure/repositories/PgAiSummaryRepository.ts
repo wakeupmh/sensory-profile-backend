@@ -12,6 +12,7 @@ const TABLE = defineTable({
   columns: {
     id: col.immutable('id', read.text),
     userId: col.immutable('user_id', read.text),
+    authorUserId: col.immutable('author_user_id', read.textOrNull),
     childId: col.immutable('child_id', read.text),
     periodFrom: col.immutable('period_from', read.timestamp),
     periodTo: col.immutable('period_to', read.timestamp),
