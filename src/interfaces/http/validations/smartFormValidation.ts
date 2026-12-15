@@ -86,3 +86,16 @@ export const listSubmissionFiltersSchema = z.object({
   templateId: z.string().uuid().optional(),
   status: z.enum(SMART_FORM_SUBMISSION_STATUSES).optional(),
 });
+
+export const converseSubmissionSchema = z
+  .object({
+    mode: z.enum(['extract', 'explain']),
+    message: z.string().trim().max(2000).optional(),
+    currentFieldId: z.string().trim().max(120).optional(),
+    childName: z.string().trim().max(80).optional(),
+    locale: z.enum(['pt-BR', 'en-US']).default('pt-BR'),
+  })
+  .refine(
+    (data) => data.mode === 'explain' || (typeof data.message === 'string' && data.message.trim().length > 0),
+    { message: 'Escreva ou dite uma mensagem para continuar', path: ['message'] },
+  );

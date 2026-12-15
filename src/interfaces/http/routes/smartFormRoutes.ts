@@ -18,6 +18,7 @@ router.get('/submissions', controller.listSubmissions.bind(controller));
 router.post('/submissions', controller.createSubmission.bind(controller));
 router.get('/submissions/:id', controller.getSubmission.bind(controller));
 router.patch('/submissions/:id', controller.updateSubmission.bind(controller));
+router.post('/submissions/:id/converse', controller.converseSubmission.bind(controller));
 router.post('/submissions/:id/complete', controller.completeSubmission.bind(controller));
 router.delete('/submissions/:id', controller.deleteSubmission.bind(controller));
 

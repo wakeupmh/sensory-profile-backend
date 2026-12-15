@@ -4,6 +4,7 @@ import { SmartFormSubmission } from '../../../domain/entities/SmartFormSubmissio
 import { asyncHandler } from '../../../infrastructure/utils/errors/ErrorHandler';
 import logger from '../../../infrastructure/utils/logger';
 import {
+  converseSubmissionSchema,
   createSubmissionSchema,
   listSubmissionFiltersSchema,
   requestTemplateUploadSchema,
@@ -129,6 +130,15 @@ export class SmartFormController {
     jsonResponse(res, completed.toJSON(), 200, {
       message: 'Formulário concluído com sucesso',
     });
+  });
+
+  converseSubmission = asyncHandler(async (req: Request, res: Response) => {
+    assertValidId(req.params.id, 'submission');
+    const userId = requireUserId(req);
+    const parsed = converseSubmissionSchema.parse(req.body);
+    logger.info(`[smartForm.converseSubmission] userId=${userId} id=${req.params.id} mode=${parsed.mode}`);
+    const result = await this.smartFormService.converseOnSubmission(req.params.id, userId, parsed);
+    jsonResponse(res, result, 200);
   });
 
   deleteSubmission = asyncHandler(async (req: Request, res: Response) => {
