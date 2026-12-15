@@ -1,4 +1,9 @@
-import { BedrockRuntimeClient, InvokeModelCommand } from '@aws-sdk/client-bedrock-runtime';
+import {
+  BedrockRuntimeClient,
+  ConverseCommand,
+  type ContentBlock,
+  type ImageFormat,
+} from '@aws-sdk/client-bedrock-runtime';
 import { Pool } from 'pg';
 import { v7 as uuidv7 } from 'uuid';
 import { z } from 'zod';
@@ -56,7 +61,7 @@ import {
 } from './smartFormCompiler';
 import { KnownInstrumentId, toKnownInstrumentId } from '../../domain/entities/SmartFormTemplate';
 
-const DEFAULT_MODEL_ID = 'us.anthropic.claude-haiku-4-5-20251001-v1:0';
+const DEFAULT_MODEL_ID = 'us.amazon.nova-lite-v1:0';
 
 export const MAX_SMART_FORM_PAGES = 15;
 export const MAX_SMART_FORM_BYTES = 25 * 1024 * 1024; // 25MB
@@ -71,6 +76,29 @@ const MIME_TO_EXT: Record<string, string> = {
 
 interface BedrockClaudeResponse {
   content?: Array<{ type: string; text?: string }>;
+}
+
+function toImageFormat(mime: string): ImageFormat {
+  const base = mime.split(';')[0].trim().toLowerCase();
+  if (base === 'image/png') return 'png';
+  if (base === 'image/webp') return 'webp';
+  if (base === 'image/gif') return 'gif';
+  return 'jpeg';
+}
+
+function extractBedrockText(response: unknown): string {
+  const r = response as {
+    output?: { message?: { content?: Array<{ text?: string }> } };
+    body?: Uint8Array;
+  };
+  const converseText = r?.output?.message?.content?.find((b) => typeof b.text === 'string')?.text;
+  if (converseText) return converseText;
+  if (r?.body) {
+    const payload = JSON.parse(new TextDecoder().decode(r.body)) as BedrockClaudeResponse;
+    const legacyText = payload.content?.[0]?.text;
+    if (legacyText) return legacyText;
+  }
+  throw new Error('Resposta inválida do Bedrock');
 }
 
 const normalizedBoxSchema = z.object({
@@ -497,29 +525,20 @@ export class SmartFormService extends BaseDomainService<
   }
 
   private async invokeCompile(schema: SmartFormSchema): Promise<unknown> {
-    const body = {
-      anthropic_version: 'bedrock-2023-05-31',
-      max_tokens: 6000,
-      system: COMPILER_SYSTEM_PROMPT,
-      messages: [
-        {
-          role: 'user',
-          content: [{ type: 'text', text: buildCompileUserMessage(schema, schema.compile?.cursor ?? 0) }],
-        },
-      ],
-    };
     const response = await this.getBedrockClient().send(
-      new InvokeModelCommand({
+      new ConverseCommand({
         modelId: this.getModelId(),
-        contentType: 'application/json',
-        accept: 'application/json',
-        body: JSON.stringify(body),
+        system: [{ text: COMPILER_SYSTEM_PROMPT }],
+        messages: [
+          {
+            role: 'user',
+            content: [{ text: buildCompileUserMessage(schema, schema.compile?.cursor ?? 0) }],
+          },
+        ],
+        inferenceConfig: { maxTokens: 4096 },
       }),
     );
-    if (!response.body) throw new Error('Resposta vazia do Bedrock');
-    const payload = JSON.parse(new TextDecoder().decode(response.body)) as BedrockClaudeResponse;
-    const rawText = payload.content?.[0]?.text;
-    if (!rawText) throw new Error('Resposta inválida do Bedrock');
+    const rawText = extractBedrockText(response);
     return JSON.parse(extractJsonObjectSlice(rawText));
   }
 
@@ -642,7 +661,7 @@ export class SmartFormService extends BaseDomainService<
     sections: SmartFormSection[];
   }> {
     const pageKeys = template.getPageS3Keys();
-    const contentBlocks: Array<Record<string, unknown>> = [];
+    const contentBlocks: ContentBlock[] = [];
 
     if (pageKeys.length > 0) {
       const sliceKeys = pageKeys.slice(startPageIdx, endPageIdx);
@@ -651,40 +670,31 @@ export class SmartFormService extends BaseDomainService<
       );
       for (let i = 0; i < buffers.length; i++) {
         contentBlocks.push({
-          type: 'text',
           text: `Página ${startPageIdx + i + 1} de ${template.getPageCount()}:`,
         });
         contentBlocks.push({
-          type: 'image',
-          source: {
-            type: 'base64',
-            media_type: 'image/jpeg',
-            data: buffers[i].toString('base64'),
+          image: {
+            format: 'jpeg',
+            source: { bytes: new Uint8Array(buffers[i]) },
           },
         });
       }
     } else if (template.getSourceMime().startsWith('image/')) {
       const buffer = await this.storage.getObjectBufferCapped(template.getSourceS3Key(), MAX_SMART_FORM_BYTES);
+      contentBlocks.push({ text: 'Página 1 de 1:' });
       contentBlocks.push({
-        type: 'text',
-        text: `Página 1 de 1:`,
-      });
-      contentBlocks.push({
-        type: 'image',
-        source: {
-          type: 'base64',
-          media_type: template.getSourceMime(),
-          data: buffer.toString('base64'),
+        image: {
+          format: toImageFormat(template.getSourceMime()),
+          source: { bytes: new Uint8Array(buffer) },
         },
       });
     } else {
       const buffer = await this.storage.getObjectBufferCapped(template.getSourceS3Key(), MAX_SMART_FORM_BYTES);
       contentBlocks.push({
-        type: 'document',
-        source: {
-          type: 'base64',
-          media_type: 'application/pdf',
-          data: buffer.toString('base64'),
+        document: {
+          format: 'pdf',
+          name: 'formulario',
+          source: { bytes: new Uint8Array(buffer) },
         },
       });
     }
@@ -735,29 +745,18 @@ Regras:
 - Extraia apenas as páginas solicitadas neste lote (${startPageIdx + 1} a ${endPageIdx}).`;
 
     contentBlocks.push({
-      type: 'text',
       text: `Título sugerido: ${tag(template.getTitle())}\nArquivo: ${tag(template.getSourceFilename())}${acroformNote}\nExtraia todas as seções e campos visíveis das páginas ${startPageIdx + 1} até ${endPageIdx}.`,
     });
 
-    const body = {
-      anthropic_version: 'bedrock-2023-05-31',
-      max_tokens: 4096,
-      system: systemPrompt,
-      messages: [{ role: 'user', content: contentBlocks }],
-    };
-
-    const command = new InvokeModelCommand({
+    const command = new ConverseCommand({
       modelId: this.getModelId(),
-      contentType: 'application/json',
-      accept: 'application/json',
-      body: JSON.stringify(body),
+      system: [{ text: systemPrompt }],
+      messages: [{ role: 'user', content: contentBlocks }],
+      inferenceConfig: { maxTokens: 4096 },
     });
 
     const response = await this.getBedrockClient().send(command);
-    if (!response.body) throw new Error('Resposta vazia do Bedrock');
-    const payload = JSON.parse(new TextDecoder().decode(response.body)) as BedrockClaudeResponse;
-    const rawText = payload.content?.[0]?.text;
-    if (!rawText) throw new Error('Resposta inválida do Bedrock');
+    const rawText = extractBedrockText(response);
 
     const jsonSlice = extractJsonObjectSlice(rawText);
     const sanitized = sanitizeExtractedBatch(JSON.parse(jsonSlice), startPageIdx);
@@ -1073,39 +1072,28 @@ Regras:
       throw new ValidationError('O formulário ainda não está pronto para conversa');
     }
 
-    const body = {
-      anthropic_version: 'bedrock-2023-05-31',
-      max_tokens: 1500,
-      system: CONVERSATION_SYSTEM_PROMPT,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            {
-              type: 'text',
-              text: buildConversationUserMessage(schema, context.submission.getAnswersJson(), input),
-            },
-          ],
-        },
-      ],
-    };
-
     const response = await this.getBedrockClient().send(
-      new InvokeModelCommand({
+      new ConverseCommand({
         modelId: this.getModelId(),
-        contentType: 'application/json',
-        accept: 'application/json',
-        body: JSON.stringify(body),
+        system: [{ text: CONVERSATION_SYSTEM_PROMPT }],
+        messages: [
+          {
+            role: 'user',
+            content: [
+              {
+                text: buildConversationUserMessage(schema, context.submission.getAnswersJson(), input),
+              },
+            ],
+          },
+        ],
+        inferenceConfig: { maxTokens: 1500 },
       }),
     );
 
-    if (!response.body) {
-      throw new ServiceUnavailableError('Resposta vazia do assistente de conversa', 'bedrock');
-    }
-
-    const payload = JSON.parse(new TextDecoder().decode(response.body)) as BedrockClaudeResponse;
-    const rawText = payload.content?.[0]?.text;
-    if (!rawText) {
+    let rawText: string;
+    try {
+      rawText = extractBedrockText(response);
+    } catch {
       throw new ServiceUnavailableError('Resposta inválida do assistente de conversa', 'bedrock');
     }
 
