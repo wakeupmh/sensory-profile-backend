@@ -155,3 +155,9 @@ variable "rds_allocated_storage" {
   type        = number
   default     = 20
 }
+
+variable "api_origin_override" {
+  description = "Origin the frontend calls for the API (e.g. https://api.example.com) when it is not the Lambda Function URL. Used in the CSP connect-src."
+  type        = string
+  default     = null
+}
