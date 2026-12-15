@@ -61,6 +61,9 @@ export const authMiddleware = async (req: Request, res: Response, next: NextFunc
     const { payload } = await jwtVerify(token, JWKS, {
       audience: 'authenticated',
       issuer: `${supabaseUrl}/auth/v1`,
+      // Só chaves assimétricas do JWKS do Supabase; exp e sub obrigatórios.
+      algorithms: ['ES256', 'RS256'],
+      requiredClaims: ['exp', 'sub'],
       clockTolerance: 15,
     });
     if (!payload.sub) {

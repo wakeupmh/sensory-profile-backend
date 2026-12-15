@@ -14,9 +14,14 @@ import logger from '../logger';
 
 const REQUEST_ID_REGEX = /^[A-Za-z0-9_-]{1,64}$/;
 
+// Links públicos levam um token de acesso no caminho (/shared/:token,
+// /public/:token, /calendar/:token.ics). Quem tem o token lê dados da
+// criança, então ele não pode ir para logs nem para o Sentry.
 export function sanitizeUrlForLogging(rawUrl?: string | null): string {
   const pathOnly = (rawUrl ?? '/').split('?')[0] || '/';
-  return pathOnly.replace(/(\/shared\/)(?!(?:children|notes)(?:\/|$))[^/]+/g, '$1[REDACTED]');
+  return pathOnly
+    .replace(/(\/shared\/)(?!(?:children|notes)(?:\/|$))[^/]+/g, '$1[REDACTED]')
+    .replace(/(\/(?:public|calendar)\/)[^/]+/g, '$1[REDACTED]');
 }
 
 export function sanitizeValidationDetails(details: unknown): unknown {
@@ -73,13 +78,13 @@ const handleDatabaseError = (error: Error): BaseError => {
     case '23505': // unique_violation
       return new ConflictError('Este registro já existe');
     case '23503': // foreign_key_violation
-      return new ValidationError('O registro referenciado não existe', { originalError: error.message });
+      return new ValidationError('O registro referenciado não existe', { sqlState: pgErrorCode(error) });
     case '23502': // not_null_violation
-      return new ValidationError('Campo obrigatório ausente', { originalError: error.message });
+      return new ValidationError('Campo obrigatório ausente', { sqlState: pgErrorCode(error) });
     case '23514': // check_violation
-      return new ValidationError('Valor fora do permitido para este campo', { originalError: error.message });
+      return new ValidationError('Valor fora do permitido para este campo', { sqlState: pgErrorCode(error) });
     case '22P02': // invalid_text_representation (ex.: uuid malformado)
-      return new ValidationError('Formato de valor inválido', { originalError: error.message });
+      return new ValidationError('Formato de valor inválido', { sqlState: pgErrorCode(error) });
     case '40001': // serialization_failure
     case '40P01': // deadlock_detected
       return new ConflictError('Conflito de concorrência, tente novamente');

@@ -9,6 +9,9 @@ on:
     - cron: '17 12 * * *'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   trigger-digest:
     runs-on: ubuntu-latest

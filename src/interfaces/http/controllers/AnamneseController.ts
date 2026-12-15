@@ -106,7 +106,7 @@ export class AnamneseController {
   getByShareToken = asyncHandler(async (req: Request, res: Response): Promise<void> => {
     const { shareToken } = req.params;
     assertValidShareToken(shareToken);
-    logger.info(`[anamnese.share.get] token=${shareToken.slice(0, 6)}…`);
+    logger.info('[anamnese.share.get]');
 
     const anamnese = await this.service.getByShareToken(shareToken);
 

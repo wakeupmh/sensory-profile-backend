@@ -70,7 +70,7 @@ export class ConsolidatedReportController {
 
   getSharedSummary = asyncHandler(async (req: Request, res: Response) => {
     const { token } = req.params;
-    logger.info(`[consolidatedReport.getSharedSummary] token=${token.slice(0, 4)}...${token.slice(-4)}`);
+    logger.info('[consolidatedReport.getSharedSummary]');
     const summary = await this.shareService.getSharedSummary(token);
     jsonResponse(res, summary);
   });
