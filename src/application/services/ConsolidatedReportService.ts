@@ -46,11 +46,11 @@ export class ConsolidatedReportService {
     // Verify child ownership or care-team grant
     const childResult = grantedChildIds
       ? await this.pool.query(
-          `SELECT id, name, birth_date, notes FROM children WHERE id = $1 AND (user_id = $2 OR id = ANY($3::uuid[]))`,
+          `SELECT id, name, birth_date, COALESCE(other_info, notes) AS notes FROM children WHERE id = $1 AND (user_id = $2 OR id = ANY($3::uuid[]))`,
           [childId, userId, grantedChildIds],
         )
       : await this.pool.query(
-          `SELECT id, name, birth_date, notes FROM children WHERE id = $1 AND user_id = $2`,
+          `SELECT id, name, birth_date, COALESCE(other_info, notes) AS notes FROM children WHERE id = $1 AND user_id = $2`,
           [childId, userId],
         );
     if (childResult.rows.length === 0) {
