@@ -1,6 +1,7 @@
 import { Pool } from 'pg';
 import { Reminder } from '../../domain/entities/Reminder';
 import { ReminderRepository } from '../../domain/repositories/ReminderRepository';
+import { addDays, appDay } from '../../infrastructure/utils/date';
 
 export type DerivedReminderType =
   | 'medical_followup'
@@ -60,8 +61,10 @@ export class UpcomingReminderService {
   ): Promise<UpcomingReminderItem[]> {
     const horizon = new Date();
     horizon.setDate(horizon.getDate() + days);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    // Dated items (follow-ups, plan reviews...) are calendar days: the window
+    // runs over São Paulo days, so a follow-up for today still shows at 22:00.
+    const today = appDay();
+    const lastDay = addDays(today, days);
 
     const [custom, assigned, medical, eduReview, eduEnd, schoolFollowup, milestones, medications, documents] = await Promise.all([
       this.reminderRepo.findAllByUser(userId, { childId, status: 'pending' }),
@@ -70,50 +73,50 @@ export class UpcomingReminderService {
         `SELECT id, child_id, COALESCE('Retorno: ' || specialty, 'Retorno médico') AS title, follow_up_date::timestamptz AS due_at
          FROM medical_appointments
          WHERE user_id = $1 AND ($2::uuid IS NULL OR child_id = $2)
-           AND follow_up_date IS NOT NULL AND follow_up_date BETWEEN $3 AND $4`,
-        userId, childId, today, horizon,
+           AND follow_up_date IS NOT NULL AND follow_up_date BETWEEN $3::date AND $4::date`,
+        userId, childId, today, lastDay,
       ),
       this.queryDerived(
         `SELECT id, child_id, 'Revisão do PEI: ' || school_name AS title, review_date::timestamptz AS due_at
          FROM education_plans
          WHERE user_id = $1 AND ($2::uuid IS NULL OR child_id = $2)
-           AND review_date IS NOT NULL AND review_date BETWEEN $3 AND $4`,
-        userId, childId, today, horizon,
+           AND review_date IS NOT NULL AND review_date BETWEEN $3::date AND $4::date`,
+        userId, childId, today, lastDay,
       ),
       this.queryDerived(
         `SELECT id, child_id, 'Fim do plano: ' || school_name AS title, end_date::timestamptz AS due_at
          FROM education_plans
          WHERE user_id = $1 AND ($2::uuid IS NULL OR child_id = $2)
-           AND end_date IS NOT NULL AND end_date BETWEEN $3 AND $4`,
-        userId, childId, today, horizon,
+           AND end_date IS NOT NULL AND end_date BETWEEN $3::date AND $4::date`,
+        userId, childId, today, lastDay,
       ),
       this.queryDerived(
         `SELECT id, child_id, 'Retorno escolar: ' || subject AS title, follow_up_date::timestamptz AS due_at
          FROM school_communications
          WHERE user_id = $1 AND ($2::uuid IS NULL OR child_id = $2)
-           AND follow_up_date IS NOT NULL AND follow_up_date BETWEEN $3 AND $4`,
-        userId, childId, today, horizon,
+           AND follow_up_date IS NOT NULL AND follow_up_date BETWEEN $3::date AND $4::date`,
+        userId, childId, today, lastDay,
       ),
       this.queryDerived(
         `SELECT id, child_id, 'Meta de marco: ' || title AS title, target_date::timestamptz AS due_at
          FROM developmental_milestones
          WHERE user_id = $1 AND ($2::uuid IS NULL OR child_id = $2)
-           AND status != 'achieved' AND target_date IS NOT NULL AND target_date BETWEEN $3 AND $4`,
-        userId, childId, today, horizon,
+           AND status != 'achieved' AND target_date IS NOT NULL AND target_date BETWEEN $3::date AND $4::date`,
+        userId, childId, today, lastDay,
       ),
       this.queryDerived(
         `SELECT id, child_id, 'Fim da medicação: ' || name AS title, end_date::timestamptz AS due_at
          FROM medications
          WHERE user_id = $1 AND ($2::uuid IS NULL OR child_id = $2)
-           AND active = true AND end_date IS NOT NULL AND end_date BETWEEN $3 AND $4`,
-        userId, childId, today, horizon,
+           AND active = true AND end_date IS NOT NULL AND end_date BETWEEN $3::date AND $4::date`,
+        userId, childId, today, lastDay,
       ),
       this.queryDerived(
         `SELECT id, child_id, 'Documento expirando: ' || title AS title, expires_at::timestamptz AS due_at
          FROM documents
          WHERE user_id = $1 AND ($2::uuid IS NULL OR child_id = $2)
-           AND expires_at IS NOT NULL AND expires_at BETWEEN $3 AND $4`,
-        userId, childId, today, horizon,
+           AND expires_at IS NOT NULL AND expires_at BETWEEN $3::date AND $4::date`,
+        userId, childId, today, lastDay,
       ),
     ]);
 
@@ -155,8 +158,8 @@ export class UpcomingReminderService {
     };
   }
 
-  private async queryDerived(sql: string, userId: string, childId: string | undefined, from: Date, to: Date) {
-    const result = await this.pool.query<DerivedRow>(sql, [userId, childId ?? null, from, to]);
+  private async queryDerived(sql: string, userId: string, childId: string | undefined, fromDay: string, toDay: string) {
+    const result = await this.pool.query<DerivedRow>(sql, [userId, childId ?? null, fromDay, toDay]);
     return result.rows;
   }
 

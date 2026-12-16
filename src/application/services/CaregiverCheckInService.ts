@@ -2,6 +2,7 @@ import { v7 as uuidv7 } from 'uuid';
 import { CaregiverCheckInProps } from '../../domain/entities/CaregiverCheckIn';
 import { CaregiverCheckInRepository } from '../../infrastructure/repositories/PgCaregiverCheckInRepository';
 import { NotFoundError, ValidationError } from '../../infrastructure/utils/errors/CustomErrors';
+import { appDay } from '../../infrastructure/utils/date';
 
 export const CHECKIN_WINDOW_DAYS = 30;
 export const NOTE_MAX = 280;
@@ -19,10 +20,10 @@ export function shouldNudge(entriesNewestFirst: Pick<CaregiverCheckInProps, 'lev
   return entriesNewestFirst.slice(0, 5).filter((e) => isLow(e.level)).length >= 3;
 }
 
-/** Same calendar day, in UTC: the client also uses its own day for the ask. */
+/** Same calendar day in São Paulo, so a 22:00 check-in still counts as today. */
 export function checkedInToday(entriesNewestFirst: Pick<CaregiverCheckInProps, 'createdAt'>[], now: Date): boolean {
-  const today = now.toISOString().slice(0, 10);
-  return entriesNewestFirst.some((e) => e.createdAt.toISOString().slice(0, 10) === today);
+  const today = appDay(now);
+  return entriesNewestFirst.some((e) => appDay(e.createdAt) === today);
 }
 
 export interface CaregiverCheckInList {

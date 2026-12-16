@@ -247,7 +247,7 @@ export class AppointmentPrepService {
              FROM medications
              WHERE child_id = $1
                AND ((start_date IS NOT NULL AND start_date >= $2::date)
-                 OR (end_date IS NOT NULL AND end_date >= $2::date AND end_date <= CURRENT_DATE))
+                 OR (end_date IS NOT NULL AND end_date >= $2::date AND end_date <= (NOW() AT TIME ZONE 'America/Sao_Paulo')::date))
              ORDER BY COALESCE(end_date, start_date) DESC
              LIMIT 20`,
             [childId, fromIso],

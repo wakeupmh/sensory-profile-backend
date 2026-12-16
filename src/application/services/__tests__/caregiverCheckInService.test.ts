@@ -36,6 +36,10 @@ describe('cadence: checked in today', () => {
   test('yesterday does not', () => {
     expect(checkedInToday([{ createdAt: new Date('2026-12-13T23:00:00Z') }], now)).toBe(false);
   });
+  test('at 22:30 in São Paulo, a check-in from this morning still counts (UTC is already tomorrow)', () => {
+    const lateEvening = new Date('2026-12-15T01:30:00Z'); // 14/12 22:30 BRT
+    expect(checkedInToday([{ createdAt: new Date('2026-12-14T11:00:00Z') }], lateEvening)).toBe(true);
+  });
 });
 
 function memoryRepo(): CaregiverCheckInRepository & { rows: CaregiverCheckInProps[]; since?: Date } {

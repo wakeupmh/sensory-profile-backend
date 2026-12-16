@@ -40,6 +40,16 @@ describe('buildDigestPush', () => {
     );
   });
 
+  it('às 22:30 em São Paulo, um lembrete do dia ainda é "para hoje" (em UTC já é amanhã)', () => {
+    const lateEvening = new Date('2026-12-16T01:30:00Z'); // 15/12 22:30 BRT
+    expect(buildDigestPush([item({ dueAt: '2026-12-15T00:00:00.000Z' })], lateEvening).body).toBe(
+      'Você tem 1 lembrete para hoje.',
+    );
+    expect(buildDigestPush([item({ dueAt: '2026-12-16T00:00:00.000Z' })], lateEvening).body).toBe(
+      'Você tem 1 lembrete para amanhã.',
+    );
+  });
+
   it('datas misturadas: "nos próximos dias"', () => {
     const later = new Date(2026, 11, 18, 10, 0, 0).toISOString();
     const today = new Date(2026, 11, 15, 10, 0, 0).toISOString();

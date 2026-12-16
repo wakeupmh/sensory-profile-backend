@@ -7,6 +7,7 @@ import { EmailService } from '../../infrastructure/email/EmailService';
 import { WebPushService, PushSubscriptionGoneError } from '../../infrastructure/push/WebPushService';
 import { renderVelaEmail } from '../../infrastructure/email/velaLayout';
 import logger from '../../infrastructure/utils/logger';
+import { appDay, formatCalendarDate } from '../../infrastructure/utils/date';
 
 // Reminders due within this window get notified. Matches the default
 // "upcoming" horizon the frontend widget shows, so a daily digest run
@@ -43,8 +44,18 @@ export function isMedicationItem(item: UpcomingReminderItem): boolean {
   return item.type === 'medication_ending';
 }
 
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString('pt-BR');
+/**
+ * The calendar day an item falls on. Every item's dueAt is a calendar day
+ * sent as UTC midnight: derived items come from DATE columns, and the app
+ * saves a manual reminder's chosen day the same way (and shows it in UTC).
+ * Reading it in São Paulo would move it to the day before.
+ */
+function itemDay(item: UpcomingReminderItem): string {
+  return item.dueAt.slice(0, 10);
+}
+
+function formatItemDate(item: UpcomingReminderItem): string {
+  return formatCalendarDate(itemDay(item));
 }
 
 export function buildDigestEmail(items: UpcomingReminderItem[]): { subject: string; body: string; html: string } {
@@ -56,7 +67,7 @@ export function buildDigestEmail(items: UpcomingReminderItem[]): { subject: stri
   const lines = items
     .slice()
     .sort((a, b) => a.dueAt.localeCompare(b.dueAt))
-    .map((item) => `${item.title} — ${formatDate(item.dueAt)}`);
+    .map((item) => `${item.title} — ${formatItemDate(item)}`);
 
   const frontend = process.env.FRONTEND_URL;
   const { html, text: body } = renderVelaEmail({
@@ -86,17 +97,14 @@ export function buildDigestPush(items: UpcomingReminderItem[], now: Date = new D
   };
 }
 
-/** Dia (local) de um item em relação a hoje: 0 = hoje, 1 = amanhã, etc. */
-function dayOffset(iso: string, now: Date): number {
-  const start = new Date(now);
-  start.setHours(0, 0, 0, 0);
-  const target = new Date(iso);
-  target.setHours(0, 0, 0, 0);
-  return Math.round((target.getTime() - start.getTime()) / (24 * 60 * 60 * 1000));
+/** Dia de um item em relação a hoje, em São Paulo: 0 = hoje, 1 = amanhã, etc. */
+function dayOffset(item: UpcomingReminderItem, now: Date): number {
+  const [today, target] = [appDay(now), itemDay(item)].map((d) => Date.parse(`${d}T00:00:00Z`));
+  return Math.round((target - today) / (24 * 60 * 60 * 1000));
 }
 
 function whenPhrase(items: UpcomingReminderItem[], now: Date): string {
-  const offsets = items.map((item) => dayOffset(item.dueAt, now));
+  const offsets = items.map((item) => dayOffset(item, now));
   if (offsets.every((d) => d <= 0)) return 'para hoje';
   if (offsets.every((d) => d === 1)) return 'para amanhã';
   return 'nos próximos dias';

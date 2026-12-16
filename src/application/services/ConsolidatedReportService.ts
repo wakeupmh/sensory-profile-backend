@@ -2,6 +2,7 @@ import { Pool } from 'pg';
 import { NotFoundError } from '../../infrastructure/utils/errors/CustomErrors';
 import { formatDateString } from '../../infrastructure/utils/date';
 import { currentScope } from '../../infrastructure/database/requestScope';
+import { startOfAppDayDaysAgo } from '../../infrastructure/utils/date';
 
 export interface ConsolidatedSummary {
   child: { id: string; name: string; birthDate: string | null; notes: string | null };
@@ -59,9 +60,8 @@ export class ConsolidatedReportService {
     const child = childResult.rows[0] as { id: string; name: string; birth_date: Date | string | null; notes: string | null };
 
     const now = new Date();
-    const from = new Date(now);
-    from.setDate(from.getDate() - periodDays);
-    from.setHours(0, 0, 0, 0);
+    // The period starts at midnight in São Paulo, not at UTC midnight.
+    const from = startOfAppDayDaysAgo(periodDays, now);
     const to = now;
     const fromIso = from.toISOString();
 
