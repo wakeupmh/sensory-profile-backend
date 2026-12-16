@@ -95,7 +95,6 @@ export class PgSmartFormTemplateRepository {
        WHERE id = $1
          AND user_id = $2
          AND status = 'parsing'
-         AND parsed_pages_count < page_count
          AND (parsing_started_at IS NULL
               OR parsing_started_at < NOW() - INTERVAL '${PARSING_CLAIM_TIMEOUT}')
        RETURNING *`,
