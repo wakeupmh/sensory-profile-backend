@@ -262,9 +262,7 @@ describe('LearningService + PgLearningRepository (Postgres integration)', () => 
 
       const okClient = {
         send: jest.fn().mockResolvedValue({
-          body: new TextEncoder().encode(
-            JSON.stringify({ content: [{ type: 'text', text: fencedPayload }] }),
-          ),
+          output: { message: { role: 'assistant', content: [{ text: fencedPayload }] } },
         }),
       } as unknown as BedrockRuntimeClient;
 
@@ -307,9 +305,7 @@ describe('LearningService + PgLearningRepository (Postgres integration)', () => 
 
       const resilientClient = {
         send: jest.fn().mockResolvedValue({
-          body: new TextEncoder().encode(
-            JSON.stringify({ content: [{ type: 'text', text: proseWrappedPayload }] }),
-          ),
+          output: { message: { role: 'assistant', content: [{ text: proseWrappedPayload }] } },
         }),
       } as unknown as BedrockRuntimeClient;
 
@@ -330,9 +326,7 @@ describe('LearningService + PgLearningRepository (Postgres integration)', () => 
       // Malformed JSON from Bedrock maps to ServiceUnavailableError
       const badJsonClient = {
         send: jest.fn().mockResolvedValue({
-          body: new TextEncoder().encode(
-            JSON.stringify({ content: [{ type: 'text', text: 'not json at all' }] }),
-          ),
+          output: { message: { role: 'assistant', content: [{ text: 'not json at all' }] } },
         }),
       } as unknown as BedrockRuntimeClient;
       const badJsonService = new LearningService(repo, pool, badJsonClient);
@@ -344,9 +338,7 @@ describe('LearningService + PgLearningRepository (Postgres integration)', () => 
       // Invalid Zod schema from Bedrock maps to ServiceUnavailableError
       const invalidShapeClient = {
         send: jest.fn().mockResolvedValue({
-          body: new TextEncoder().encode(
-            JSON.stringify({ content: [{ type: 'text', text: JSON.stringify([{ title: 'Missing category' }]) }] }),
-          ),
+          output: { message: { role: 'assistant', content: [{ text: JSON.stringify([{ title: 'Missing category' }]) }] } },
         }),
       } as unknown as BedrockRuntimeClient;
       const invalidShapeService = new LearningService(repo, pool, invalidShapeClient);
@@ -355,34 +347,56 @@ describe('LearningService + PgLearningRepository (Postgres integration)', () => 
         service: 'bedrock',
       });
 
+      // One bad item no longer throws away the good ones next to it.
+      const mixedClient = {
+        send: jest.fn().mockResolvedValue({
+          output: {
+            message: {
+              role: 'assistant',
+              content: [
+                {
+                  text: JSON.stringify([
+                    { category: 'sensory', title: 'x'.repeat(300), summary: 'título longo demais' },
+                    { category: 'routine', title: 'Rotina visual', summary: 'Quadro de rotina ajudou de manhã.' },
+                  ]),
+                },
+              ],
+            },
+          },
+        }),
+      } as unknown as BedrockRuntimeClient;
+      const mixed = await new LearningService(repo, pool, mixedClient).extractSuggestions(childA, ownerA, 30);
+      expect(mixed.map((m) => m.title)).toEqual(['Rotina visual']);
+
       // Care-team member can extract suggestions for granted childA (XML-escaping </dado>),
       // and is rejected for ungranted childB
       let capturedPrompt = '';
       await pool.query(`UPDATE daily_logs SET notes = 'Test </dado> injection' WHERE id = $1`, [logId]);
       const capturingClient = {
-        send: jest.fn().mockImplementation((cmd: { input: { body: string } }) => {
-          const body = JSON.parse(cmd.input.body) as { messages: Array<{ content: string }> };
-          capturedPrompt = body.messages[0].content;
-          return Promise.resolve({
-            body: new TextEncoder().encode(
-              JSON.stringify({
-                content: [
-                  {
-                    type: 'text',
-                    text: JSON.stringify([
-                      {
-                        category: 'sensory',
-                        outcome: 'effective',
-                        title: 'Sugestão da equipe',
-                        summary: 'Resumo extraído para membro do care team.',
-                      },
-                    ]),
-                  },
-                ],
-              }),
-            ),
-          });
-        }),
+        send: jest.fn().mockImplementation(
+          (cmd: { input: { messages: Array<{ content: Array<{ text?: string }> }> } }) => {
+            capturedPrompt = cmd.input.messages[0].content.map((c) => c.text ?? '').join('\n');
+            return Promise.resolve({
+              output: {
+                message: {
+                  role: 'assistant',
+                  content: [
+                    {
+                      text: JSON.stringify([
+                        {
+                          category: 'sensory',
+                          outcome: 'effective',
+                          title: 'Sugestão da equipe',
+                          summary: 'Resumo extraído para membro do care team.',
+                        },
+                      ]),
+                    },
+                  ],
+                },
+              },
+            });
+          },
+        ),
       } as unknown as BedrockRuntimeClient;
       const careTeamAiService = new LearningService(repo, pool, capturingClient);
       await runWithScope({ careTeamChildIds: [childA], actingUserId: memberA }, async () => {

@@ -1,18 +1,30 @@
-import { BedrockRuntimeClient, InvokeModelCommand } from '@aws-sdk/client-bedrock-runtime';
+import type { BedrockRuntimeClient, ContentBlock } from '@aws-sdk/client-bedrock-runtime';
 import { Pool } from 'pg';
 import { z } from 'zod';
 import { DocumentRepository } from '../../domain/repositories/DocumentRepository';
 import { S3StorageService } from '../../infrastructure/storage/S3StorageService';
 import {
   NotFoundError,
-  ServiceUnavailableError,
   ValidationError,
 } from '../../infrastructure/utils/errors/CustomErrors';
 import logger from '../../infrastructure/utils/logger';
 import { resolveChildOwner } from './childAccess';
+import {
+  converseText,
+  extractJsonObjectSlice,
+  getSharedBedrockClient,
+} from '../../infrastructure/ai/bedrockConverse';
 
-const DEFAULT_MODEL_ID = 'us.anthropic.claude-haiku-4-5-20251001-v1:0';
+const DEFAULT_MODEL_ID = 'us.amazon.nova-lite-v1:0';
 const MODEL_TIMEOUT_MS = 45_000;
+
+/**
+ * What one Converse content block accepts: 3.75 MB for an image, 4.5 MB for a
+ * document. A bigger file is refused here with copy the person can act on,
+ * instead of a generic 503 from Bedrock.
+ */
+const CONVERSE_MAX_IMAGE_BYTES = 3_750_000;
+const CONVERSE_MAX_DOCUMENT_BYTES = 4_500_000;
 
 /** Mesmo teto de SmartFormService (`MAX_SMART_FORM_BYTES`). */
 export const MAX_PRESCRIPTION_BYTES = 25 * 1024 * 1024;
@@ -152,16 +164,10 @@ export function parsePrescriptionModelOutput(raw: string): PrescriptionReadResul
   };
 }
 
-function extractJsonObjectSlice(raw: string): string {
-  const trimmed = raw.trim();
-  const fenceMatch = /```(?:json)?\s*([\s\S]*?)\s*```/i.exec(trimmed);
-  const candidate = fenceMatch ? fenceMatch[1].trim() : trimmed;
-  const start = candidate.indexOf('{');
-  const end = candidate.lastIndexOf('}');
-  if (start === -1 || end <= start) {
-    throw new Error('sem JSON');
-  }
-  return candidate.slice(start, end + 1);
+function toImageFormat(mime: string): 'jpeg' | 'png' | 'webp' {
+  if (mime === 'image/png') return 'png';
+  if (mime === 'image/webp') return 'webp';
+  return 'jpeg';
 }
 
 export class PrescriptionReaderService {
@@ -183,19 +189,6 @@ export class PrescriptionReaderService {
       process.env.BEDROCK_MODEL_ID ||
       DEFAULT_MODEL_ID
     );
-  }
-
-  private getBedrockClient(): BedrockRuntimeClient {
-    if (this.bedrockClient) return this.bedrockClient;
-    const region = process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION;
-    if (!region) {
-      throw new ServiceUnavailableError(
-        'Serviço de IA temporariamente indisponível (AWS_REGION não configurada)',
-        'bedrock',
-      );
-    }
-    this.bedrockClient = new BedrockRuntimeClient({ region });
-    return this.bedrockClient;
   }
 
   async readFromDocument(
@@ -223,54 +216,38 @@ export class PrescriptionReaderService {
     // the limit against the stored object before it is buffered.
     const buffer = await this.storage.getObjectBufferCapped(storageKey, MAX_PRESCRIPTION_BYTES);
 
-    const data = buffer.toString('base64');
-    const fileBlock =
-      normalizedMime === 'application/pdf'
-        ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } }
-        : { type: 'image', source: { type: 'base64', media_type: normalizedMime, data } };
-
-    const body = {
-      anthropic_version: 'bedrock-2023-05-31',
-      max_tokens: 2000,
-      system: PRESCRIPTION_SYSTEM_PROMPT,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            fileBlock,
-            { type: 'text', text: 'Leia esta receita e responda apenas com o JSON.' },
-          ],
-        },
-      ],
-    };
-
-    let rawText: string | undefined;
-    try {
-      const response = await this.getBedrockClient().send(
-        new InvokeModelCommand({
-          modelId: this.getModelId(),
-          contentType: 'application/json',
-          accept: 'application/json',
-          body: JSON.stringify(body),
-        }),
-        { abortSignal: AbortSignal.timeout(MODEL_TIMEOUT_MS) },
-      );
-      if (!response.body) throw new Error('Resposta vazia do Bedrock');
-      const payload = JSON.parse(new TextDecoder().decode(response.body)) as {
-        content?: Array<{ type: string; text?: string }>;
-      };
-      rawText = payload.content?.[0]?.text;
-    } catch (error) {
-      // Só o nome do erro vai para o log: a mensagem/payload pode citar conteúdo.
-      const name = error instanceof Error ? error.name : 'UnknownError';
-      logger.warn(`[prescription.readFromDocument] falha na IA error=${name}`);
-      throw new ServiceUnavailableError(
-        'Serviço de IA temporariamente indisponível. Tente novamente.',
-        'bedrock',
+    const isPdf = normalizedMime === 'application/pdf';
+    const blockLimit = isPdf ? CONVERSE_MAX_DOCUMENT_BYTES : CONVERSE_MAX_IMAGE_BYTES;
+    if (buffer.length > blockLimit) {
+      throw new ValidationError(
+        isPdf
+          ? 'PDF grande demais para leitura automática (até 4,5 MB). Tente enviar uma foto da receita.'
+          : 'Foto grande demais para leitura automática (até 3,7 MB). Tente uma foto com resolução menor.',
       );
     }
 
-    const result = rawText ? parsePrescriptionModelOutput(rawText) : unreadableResult();
+    const bytes = new Uint8Array(buffer);
+    const fileBlock: ContentBlock = isPdf
+      ? { document: { format: 'pdf', name: 'receita', source: { bytes } } }
+      : { image: { format: toImageFormat(normalizedMime), source: { bytes } } };
+
+    // Failures become a 503 inside converseText (only the error name is
+    // logged: a message or payload could quote health data).
+    const { text: rawText, truncated } = await converseText({
+      client: this.bedrockClient ?? getSharedBedrockClient(),
+      modelId: this.getModelId(),
+      label: 'prescription.read',
+      system: PRESCRIPTION_SYSTEM_PROMPT,
+      content: [fileBlock, { text: 'Leia esta receita e responda apenas com o JSON.' }],
+      maxTokens: 2000,
+      temperature: 0,
+      timeoutMs: MODEL_TIMEOUT_MS,
+    });
+    if (truncated) {
+      logger.warn('[prescription.readFromDocument] output reached maxTokens');
+    }
+
+    const result = parsePrescriptionModelOutput(rawText);
     // Só contagens: nunca o conteúdo da receita (dado de saúde).
     logger.info(
       `[prescription.readFromDocument] mime=${normalizedMime} medications=${result.medications.length} unreadable=${result.unreadable}`,

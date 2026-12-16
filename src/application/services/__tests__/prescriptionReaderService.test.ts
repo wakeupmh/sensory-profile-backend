@@ -43,8 +43,11 @@ function makeDocument(overrides: Partial<DocumentProps> = {}): Document {
 }
 
 function bedrockReply(text: string | undefined) {
-  const payload = text === undefined ? {} : { content: [{ type: 'text', text }] };
-  return { body: new TextEncoder().encode(JSON.stringify(payload)) };
+  return {
+    output: { message: { role: 'assistant', content: text === undefined ? [] : [{ text }] } },
+    stopReason: 'end_turn',
+    usage: { inputTokens: 10, outputTokens: 10 },
+  };
 }
 
 function makeHarness(opts: { document?: Document | null; childOwned?: boolean; reply?: unknown } = {}) {
@@ -99,12 +102,12 @@ describe('PrescriptionReaderService.readFromDocument', () => {
       `documents/${USER_ID}/${CHILD_ID}/${DOC_ID}`,
       MAX_PRESCRIPTION_BYTES,
     );
-    const command = send.mock.calls[0][0];
-    const body = JSON.parse(command.input.body);
-    expect(body.anthropic_version).toBe('bedrock-2023-05-31');
-    expect(body.messages[0].content[0].type).toBe('document');
-    expect(body.messages[0].content[0].source.media_type).toBe('application/pdf');
-    expect(body.system).toContain('Extraia SOMENTE');
+    const input = send.mock.calls[0][0].input;
+    // Converse API: the same request shape for every model family.
+    expect(input.messages[0].content[0].document).toMatchObject({ format: 'pdf', name: 'receita' });
+    expect(input.messages[0].content[0].document.source.bytes).toBeInstanceOf(Uint8Array);
+    expect(input.system[0].text).toContain('Extraia SOMENTE');
+    expect(input.inferenceConfig).toMatchObject({ maxTokens: 2000, temperature: 0 });
   });
 
   it('reads a photo (image block) for image/png', async () => {
@@ -119,11 +122,8 @@ describe('PrescriptionReaderService.readFromDocument', () => {
     expect(result.medications).toEqual([
       { name: 'Dipirona', dosage: null, frequency: null, durationDays: null, instructions: null },
     ]);
-    const body = JSON.parse(send.mock.calls[0][0].input.body);
-    expect(body.messages[0].content[0]).toMatchObject({
-      type: 'image',
-      source: { type: 'base64', media_type: 'image/png' },
-    });
+    const input = send.mock.calls[0][0].input;
+    expect(input.messages[0].content[0].image.format).toBe('png');
   });
 
   it('returns unreadable: true when the model output is junk', async () => {
@@ -138,11 +138,20 @@ describe('PrescriptionReaderService.readFromDocument', () => {
     });
   });
 
-  it('returns unreadable: true when the model returns an empty body', async () => {
+  it('maps an empty model reply to 503 (a service hiccup, not an unreadable prescription)', async () => {
     const { service } = makeHarness({ reply: bedrockReply(undefined) });
-    const result = await service.readFromDocument({ documentId: DOC_ID, childId: CHILD_ID }, USER_ID);
-    expect(result.unreadable).toBe(true);
-    expect(result.medications).toEqual([]);
+    await expect(
+      service.readFromDocument({ documentId: DOC_ID, childId: CHILD_ID }, USER_ID),
+    ).rejects.toBeInstanceOf(ServiceUnavailableError);
+  });
+
+  it('refuses a photo larger than one Converse image block, before calling the model', async () => {
+    const { service, storage, send } = makeHarness({ document: makeDocument({ mimeType: 'image/jpeg', sizeBytes: null }) });
+    storage.getObjectBufferCapped.mockResolvedValueOnce(Buffer.alloc(3_750_001));
+    await expect(
+      service.readFromDocument({ documentId: DOC_ID, childId: CHILD_ID }, USER_ID),
+    ).rejects.toBeInstanceOf(ValidationError);
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('404s for a child the user cannot access, without calling the model', async () => {

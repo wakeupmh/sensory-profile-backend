@@ -41,8 +41,15 @@ export class CaregiverShareController {
     const { token } = acceptCaregiverInvitationSchema.parse(req.body);
     logger.info(`[caregiverShare.accept] acceptedBy=${userId}`);
     const share = await this.service.acceptInvitation(token, userId);
-    jsonResponse(res, { id: share.getId(), childId: share.getChildId() }, 200, {
-      message: 'Convite de cuidador aceito',
-    });
+    const child = await this.service.childForShare(share);
+    // The accept page shows the child's name and starts acting for it.
+    jsonResponse(
+      res,
+      { id: share.getId(), childId: share.getChildId(), caregiver: share.toListView(), child },
+      200,
+      {
+        message: 'Convite de cuidador aceito',
+      },
+    );
   });
 }

@@ -44,7 +44,7 @@ export class ChildProfileService {
 
   async verifyChildOwnership(childId: string, userId: string): Promise<{ id: string; name: string; birth_date: string | null; gender: string | null; national_identity: string | null; notes: string | null; created_at: Date }> {
     const result = await this.pool.query(
-      `SELECT id, name, birth_date, gender, national_identity, notes, created_at FROM children WHERE id = $1 AND user_id = $2`,
+      `SELECT id, name, birth_date, gender, national_identity, COALESCE(other_info, notes) AS notes, created_at FROM children WHERE id = $1 AND user_id = $2`,
       [childId, userId],
     );
     if (result.rows.length === 0) {

@@ -261,12 +261,7 @@ describe('SmartFormService', () => {
       repo.findTemplateById.mockResolvedValue(batch1Template);
       repo.claimParsingBatch.mockResolvedValue(batch1Template);
       bedrockSend.mockResolvedValue({
-        body: new TextEncoder().encode(
-          JSON.stringify({
-            content: [
-              {
-                type: 'text',
-                text: JSON.stringify({
+        output: { message: { role: 'assistant', content: [{ text: JSON.stringify({
                   formTitle: 'Anamnese Clínica',
                   language: 'pt-BR',
                   sections: [
@@ -279,11 +274,8 @@ describe('SmartFormService', () => {
                       ],
                     },
                   ],
-                }),
-              },
-            ],
-          }),
-        ),
+                }) }] } },
+        stopReason: 'end_turn',
       });
       repo.finishParsingBatch.mockImplementation(async (_id, input) =>
         makeTemplate({
@@ -343,7 +335,8 @@ describe('SmartFormService', () => {
 
   describe('form compiler phase', () => {
     const bedrockText = (obj: unknown) => ({
-      body: new TextEncoder().encode(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(obj) }] })),
+      output: { message: { role: 'assistant', content: [{ text: JSON.stringify(obj) }] } },
+      stopReason: 'end_turn',
     });
 
     it('keeps template parsing after the last page and starts a compile', async () => {

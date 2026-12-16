@@ -101,7 +101,7 @@ export class TranscriptionService {
     const region = process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION;
     if (!region) {
       throw new ServiceUnavailableError(
-        'Serviço de transcrição temporariamente indisponível (AWS_REGION não configurada)',
+        'Serviço de transcrição temporariamente indisponível',
         'transcribe',
       );
     }
