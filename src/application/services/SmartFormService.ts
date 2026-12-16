@@ -18,6 +18,7 @@ import {
   ValidationError,
 } from '../../infrastructure/utils/errors/CustomErrors';
 import logger from '../../infrastructure/utils/logger';
+import { appDay, formatAppDate, formatCalendarDate } from '../../infrastructure/utils/date';
 import {
   converseText,
   extractJsonObjectSlice,
@@ -216,12 +217,15 @@ function tag(value: string | null | undefined): string {
 
 function computeAgeLabel(birthDateIso: string | null): string | null {
   if (!birthDateIso) return null;
-  const birth = new Date(birthDateIso);
-  if (Number.isNaN(birth.getTime())) return null;
-  const now = new Date();
-  let years = now.getFullYear() - birth.getFullYear();
-  let months = now.getMonth() - birth.getMonth();
-  if (now.getDate() < birth.getDate()) months -= 1;
+  // Both sides as calendar days: the birth date is stored without time and
+  // "today" is the São Paulo day, so the age does not flip a day early.
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(birthDateIso);
+  if (!match) return null;
+  const [by, bm, bd] = match.slice(1).map(Number);
+  const [ny, nm, nd] = appDay().split('-').map(Number);
+  let years = ny - by;
+  let months = nm - bm;
+  if (nd < bd) months -= 1;
   if (months < 0) {
     years -= 1;
     months += 12;
@@ -893,10 +897,10 @@ Regras:
       if (summary.assessments.recent.length > 0) {
         const latest = summary.assessments.recent[0];
         const dateLabel = latest.completedAt
-          ? new Date(latest.completedAt).toLocaleDateString('pt-BR')
+          ? formatAppDate(latest.completedAt)
           : 'recente';
         prefillMap['sensory.highlights'] = {
-          value: `Avaliação ${latest.instrumentId} (${dateLabel})`,
+          value: `Avaliação ${latest.instrumentId.toUpperCase()} (${dateLabel})`,
           sourceLabel: 'Avaliações Sensoriais',
         };
       }
@@ -955,12 +959,13 @@ Regras:
     prefillMetaJson: Record<string, SmartFormPrefillEntry>,
   ): Promise<void> {
     const fields = schema.sections.flatMap((sec) => sec.fields);
-    const now = new Date();
-    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    // "Data de hoje" is the day for the person filling the form (São Paulo),
+    // not the server's UTC day, which is already tomorrow after 21:00.
+    const todayIso = appDay();
 
     for (const field of fields) {
       if (field.autoValue !== 'today') continue;
-      answersJson[field.id] = field.type === 'date' ? todayIso : now.toLocaleDateString('pt-BR');
+      answersJson[field.id] = field.type === 'date' ? todayIso : formatCalendarDate(todayIso);
       prefillMetaJson[field.id] = { prefillKey: 'form.today', sourceLabel: 'Data de hoje', verified: false };
     }
 
@@ -1001,7 +1006,7 @@ Regras:
 
       const byItem = new Map(rows.map((row) => [String(row.item_id), row.response]));
       const dateLabel = rows[0].assessment_date
-        ? new Date(rows[0].assessment_date).toLocaleDateString('pt-BR')
+        ? formatAppDate(rows[0].assessment_date)
         : 'recente';
       const label = instrumentId.toUpperCase();
 

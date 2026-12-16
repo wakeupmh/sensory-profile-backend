@@ -1,6 +1,7 @@
 import { Pool } from 'pg';
 import { NotFoundError } from '../../infrastructure/utils/errors/CustomErrors';
 import { formatDateString } from '../../infrastructure/utils/date';
+import { startOfAppDayDaysAgo } from '../../infrastructure/utils/date';
 
 export interface ChildProfileStats {
   assessmentCount: number;
@@ -56,9 +57,7 @@ export class ChildProfileService {
   async getProfile(childId: string, userId: string, periodDays: number = 30): Promise<ChildProfileResult> {
     const childRow = await this.verifyChildOwnership(childId, userId);
 
-    const periodStart = new Date();
-    periodStart.setDate(periodStart.getDate() - periodDays);
-    periodStart.setHours(0, 0, 0, 0);
+    const periodStart = startOfAppDayDaysAgo(periodDays);
 
     const [
       assessmentResult,

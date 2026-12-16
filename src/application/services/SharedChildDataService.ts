@@ -1,5 +1,6 @@
 import { Pool } from 'pg';
 import { DashboardChildRaw } from '../../domain/services/professionalDashboard';
+import { startOfAppDayDaysAgo } from '../../infrastructure/utils/date';
 
 export interface SharedChildSummary {
   id: string;
@@ -20,10 +21,7 @@ export interface SharedChildSummary {
 const PERIOD_DAYS = 90;
 
 function periodStart(now = new Date()): string {
-  const from = new Date(now);
-  from.setDate(from.getDate() - PERIOD_DAYS);
-  from.setHours(0, 0, 0, 0);
-  return from.toISOString();
+  return startOfAppDayDaysAgo(PERIOD_DAYS, now).toISOString();
 }
 
 function toIso(v: unknown): string | null {

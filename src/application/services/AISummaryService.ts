@@ -7,6 +7,7 @@ import {
   getSharedBedrockClient,
 } from '../../infrastructure/ai/bedrockConverse';
 import logger from '../../infrastructure/utils/logger';
+import { formatAppDate } from '../../infrastructure/utils/date';
 
 const DEFAULT_MODEL_ID = 'us.amazon.nova-lite-v1:0';
 
@@ -89,7 +90,7 @@ export class AISummaryService {
   }
 
   private formatDate(iso: string): string {
-    return new Date(iso).toLocaleDateString('pt-BR');
+    return formatAppDate(iso);
   }
 
   private stripNewlines(s: string): string {

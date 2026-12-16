@@ -27,6 +27,7 @@ import {
   getSharedBedrockClient,
 } from '../../infrastructure/ai/bedrockConverse';
 import logger from '../../infrastructure/utils/logger';
+import { addDays, appDay, startOfAppDayDaysAgo } from '../../infrastructure/utils/date';
 
 const DEFAULT_MODEL_ID = 'us.amazon.nova-lite-v1:0';
 const MAX_SUGGESTIONS = 5;
@@ -164,11 +165,8 @@ export class LearningService extends BaseDomainService<
   ): Promise<LearningSuggestion[]> {
     const ownerUserId = await this.assertChildAccess(childId, userId);
 
-    const from = new Date();
-    from.setDate(from.getDate() - periodDays);
-    from.setHours(0, 0, 0, 0);
-    const fromIso = from.toISOString();
-    const fromDate = fromIso.slice(0, 10);
+    const fromIso = startOfAppDayDaysAgo(periodDays).toISOString();
+    const fromDate = addDays(appDay(), -periodDays);
 
     const [logsRes, sessionsRes, reportsRes] = await Promise.all([
       this.dbPool.query<{
