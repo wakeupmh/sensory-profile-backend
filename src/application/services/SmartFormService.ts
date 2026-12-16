@@ -75,13 +75,34 @@ export const MAX_SMART_FORM_BYTES = 25 * 1024 * 1024; // 25MB
 export const MAX_PAGES_PER_PARSE_BATCH = 1;
 /** Nova Lite's output ceiling is 5,000 tokens. */
 const EXTRACT_MAX_TOKENS = 5000;
-/** Leaves room in the 60s Lambda for S3, the database and a compact retry. */
+/** Leaves room in the 60s Lambda for S3 and the database. */
 const EXTRACT_TIMEOUT_MS = 40_000;
-/** A compact retry only starts if the first call left this much time. */
-const COMPACT_RETRY_BEFORE_MS = 22_000;
+/**
+ * A dense page (40+ fields) can outgrow one reply. Each cut reply keeps its
+ * complete fields and the next poll asks for the rest of the same page; this
+ * many follow-ups is far more than any printed page needs.
+ */
+export const MAX_PAGE_CONTINUATIONS = 8;
+/** Failed calls (outage, timeout) on one page before the template fails. */
+export const MAX_EXTRACT_FAILURES = 3;
+/** Failed compile calls before falling back to the classic wizard. */
+export const MAX_COMPILE_FAILURES = 3;
+/** A cut compile reply halves the chunk down to this size. */
+const MIN_COMPILE_CHUNK = 3;
 
-const COMPACT_MODE_NOTE =
-  'MODO COMPACTO: a resposta anterior passou do limite de tamanho. Para cada campo, omita "helperHint" e "originalLabel", use "description" curta e não repita texto. Mantenha todos os campos.';
+function continuationNote(labels: string[]): string {
+  return `CONTINUAÇÃO DESTA PÁGINA: a resposta anterior passou do limite de tamanho. Os campos abaixo já foram extraídos; NÃO os repita. Extraia somente os campos que vêm DEPOIS deles, na ordem em que aparecem no papel, até o fim da página. Se a seção do primeiro campo novo já começou antes, repita o mesmo título de seção. Se não houver mais nenhum campo, responda com "sections": []. Já extraídos: ${tag(JSON.stringify(labels))}`;
+}
+
+const fieldKey = (f: { originalLabel?: string; label: string }) =>
+  (f.originalLabel || f.label).toLowerCase().replace(/\s+/g, ' ').trim();
+
+type ExtractedBatch = {
+  formTitle?: string;
+  language?: 'pt-BR' | 'en-US';
+  category?: string;
+  sections: SmartFormSection[];
+};
 
 const MIME_TO_EXT: Record<string, string> = {
   'application/pdf': 'pdf',
@@ -426,43 +447,86 @@ export class SmartFormService extends BaseDomainService<
       return this.advanceCompile(claimed);
     }
     const endPageIdx = Math.min(startPageIdx + MAX_PAGES_PER_PARSE_BATCH, claimed.getPageCount());
+    const existingSchema = claimed.getSchemaJson() ?? { sections: [] };
+    const prior = existingSchema.extractProgress?.page === startPageIdx ? existingSchema.extractProgress : undefined;
+    const progress = prior ?? { page: startPageIdx, continuations: 0, labels: [], failures: 0 };
 
+    let result: { batch: ExtractedBatch; truncated: boolean };
     try {
-      const batchResult = await this.extractPagesBatch(claimed, startPageIdx, endPageIdx);
-      const existingSchema = claimed.getSchemaJson() ?? { sections: [] };
-      const mergedSchema = this.mergeBatchIntoSchema(
-        existingSchema,
-        batchResult,
-        startPageIdx,
-        claimed.getTitle(),
-      );
-
-      // Once every page is extracted, the template stays in `parsing` while
-      // the compiler rewrites fields in plain language (next polls).
-      const allPagesDone = endPageIdx >= claimed.getPageCount();
-      const hasFields = mergedSchema.sections.some((sec) => sec.fields.length > 0);
-      const compileNext = allPagesDone && hasFields;
-      const nextStatus = allPagesDone && !compileNext ? 'ready' : 'parsing';
-      const finished = await this.smartFormRepo.finishParsingBatch(templateId, {
-        parsedPagesCount: endPageIdx,
-        schemaJson: compileNext ? startCompile(mergedSchema) : mergedSchema,
-        status: nextStatus,
-        errorMessage: null,
-      });
-      return finished ?? claimed;
+      result = await this.extractPagesBatch(claimed, startPageIdx, endPageIdx, progress.labels);
     } catch (err) {
+      const failures = progress.failures + 1;
       logger.warn('[SmartFormService] AI parsing batch failed', {
         templateId,
         startPageIdx,
-        endPageIdx,
+        failures,
         error: err instanceof Error ? err.message : String(err),
       });
+      if (failures < MAX_EXTRACT_FAILURES) {
+        // A passing outage or timeout: the next poll reads the same page again.
+        const retry = await this.smartFormRepo.finishParsingBatch(templateId, {
+          parsedPagesCount: startPageIdx,
+          schemaJson: { ...existingSchema, extractProgress: { ...progress, failures } },
+          status: 'parsing',
+          errorMessage: null,
+        });
+        return retry ?? claimed;
+      }
       const failed = await this.smartFormRepo.failTemplateParsing(
         templateId,
         'Não foi possível ler os campos deste formulário. Tente enviar páginas mais nítidas ou tente novamente.',
       );
       return failed ?? claimed;
     }
+
+    const { merged, added } = this.mergeBatchIntoSchema(
+      existingSchema,
+      result.batch,
+      startPageIdx,
+      claimed.getTitle(),
+      new Set(progress.labels),
+    );
+    const labels = [...progress.labels, ...added];
+
+    // Cut reply: stay on this page and ask for the rest next poll, as long as
+    // each follow-up brings new fields (a reply with none can only repeat).
+    const continuePage =
+      result.truncated &&
+      progress.continuations < MAX_PAGE_CONTINUATIONS &&
+      (added.length > 0 || progress.continuations === 0);
+    if (result.truncated && !continuePage) {
+      logger.warn('[SmartFormService] page still cut after follow-ups; moving on', {
+        templateId,
+        startPageIdx,
+        continuations: progress.continuations,
+      });
+    }
+    if (continuePage) {
+      const next = await this.smartFormRepo.finishParsingBatch(templateId, {
+        parsedPagesCount: startPageIdx,
+        schemaJson: {
+          ...merged,
+          extractProgress: { page: startPageIdx, continuations: progress.continuations + 1, labels, failures: 0 },
+        },
+        status: 'parsing',
+        errorMessage: null,
+      });
+      return next ?? claimed;
+    }
+
+    // Once every page is extracted, the template stays in `parsing` while
+    // the compiler rewrites fields in plain language (next polls).
+    const allPagesDone = endPageIdx >= claimed.getPageCount();
+    const hasFields = merged.sections.some((sec) => sec.fields.length > 0);
+    const compileNext = allPagesDone && hasFields;
+    const nextStatus = allPagesDone && !compileNext ? 'ready' : 'parsing';
+    const finished = await this.smartFormRepo.finishParsingBatch(templateId, {
+      parsedPagesCount: endPageIdx,
+      schemaJson: compileNext ? startCompile(merged) : merged,
+      status: nextStatus,
+      errorMessage: null,
+    });
+    return finished ?? claimed;
   }
 
   /**
@@ -485,16 +549,34 @@ export class SmartFormService extends BaseDomainService<
       return (await finish(schema, 'ready')) ?? claimed;
     }
 
+    const compile = schema.compile!;
+    const size = compile.chunkSize ?? COMPILE_CHUNK_SIZE;
     try {
-      const raw = await this.invokeCompile(schema);
-      const next = applyCompileChunk(schema, raw, COMPILE_CHUNK_SIZE);
-      return (await finish(next, next.compile?.status === 'pending' ? 'parsing' : 'ready')) ?? claimed;
+      const { raw, truncated } = await this.invokeCompile(schema, size);
+      if (truncated) {
+        if (size > MIN_COMPILE_CHUNK) {
+          // Too many fields for one reply: the next poll redoes this chunk at
+          // half the size, so no question loses its plain-language version.
+          const smaller = Math.max(MIN_COMPILE_CHUNK, Math.ceil(size / 2));
+          logger.warn('[SmartFormService] compile reply cut; halving the chunk', { templateId, size, smaller });
+          return (await finish({ ...schema, compile: { ...compile, chunkSize: smaller } }, 'parsing')) ?? claimed;
+        }
+        throw new Error('Compilação cortada no limite de tokens');
+      }
+      const next = applyCompileChunk(schema, raw, size);
+      const nextCompile = next.compile ? { ...next.compile, failures: 0 } : next.compile;
+      return (await finish({ ...next, compile: nextCompile }, next.compile?.status === 'pending' ? 'parsing' : 'ready')) ?? claimed;
     } catch (err) {
-      logger.warn('[SmartFormService] form compile chunk failed; falling back to classic wizard', {
+      const failures = (compile.failures ?? 0) + 1;
+      logger.warn('[SmartFormService] form compile chunk failed', {
         templateId,
-        cursor: schema.compile?.cursor,
+        cursor: compile.cursor,
+        failures,
         error: err instanceof Error ? err.message : String(err),
       });
+      if (failures < MAX_COMPILE_FAILURES) {
+        return (await finish({ ...schema, compile: { ...compile, failures } }, 'parsing')) ?? claimed;
+      }
       const failedSchema: SmartFormSchema = {
         ...schema,
         compile: { ...schema.compile!, status: 'failed' },
@@ -503,19 +585,19 @@ export class SmartFormService extends BaseDomainService<
     }
   }
 
-  private async invokeCompile(schema: SmartFormSchema): Promise<unknown> {
+  private async invokeCompile(schema: SmartFormSchema, size: number): Promise<{ raw: unknown; truncated: boolean }> {
     const { text, truncated } = await converseText({
       client: this.getBedrockClient(),
       modelId: this.getModelId(),
       label: 'smart-form.compile',
       system: COMPILER_SYSTEM_PROMPT,
-      content: buildCompileUserMessage(schema, schema.compile?.cursor ?? 0),
+      content: buildCompileUserMessage(schema, schema.compile?.cursor ?? 0, size),
       maxTokens: EXTRACT_MAX_TOKENS,
       timeoutMs: EXTRACT_TIMEOUT_MS,
       temperature: 0.2,
     });
-    if (truncated) throw new Error('Compilação cortada no limite de tokens');
-    return JSON.parse(extractJsonObjectSlice(text));
+    if (truncated) return { raw: null, truncated: true };
+    return { raw: JSON.parse(extractJsonObjectSlice(text)), truncated: false };
   }
 
   async getTemplateSourceUrls(templateId: string, userId: string): Promise<TemplateSourceUrls> {
@@ -630,12 +712,8 @@ export class SmartFormService extends BaseDomainService<
     template: SmartFormTemplate,
     startPageIdx: number,
     endPageIdx: number,
-  ): Promise<{
-    formTitle?: string;
-    language?: 'pt-BR' | 'en-US';
-    category?: string;
-    sections: SmartFormSection[];
-  }> {
+    alreadyExtracted: string[] = [],
+  ): Promise<{ batch: ExtractedBatch; truncated: boolean }> {
     const pageKeys = template.getPageS3Keys();
     const contentBlocks: ContentBlock[] = [];
 
@@ -723,99 +801,106 @@ Regras:
     contentBlocks.push({
       text: `Título sugerido: ${tag(template.getTitle())}\nArquivo: ${tag(template.getSourceFilename())}${acroformNote}\nExtraia todas as seções e campos visíveis das páginas ${startPageIdx + 1} até ${endPageIdx}, e só delas.`,
     });
+    if (alreadyExtracted.length > 0) {
+      contentBlocks.push({ text: continuationNote(alreadyExtracted) });
+    }
 
     // The system prompt is the same for every batch and every form, so it is
     // cached; only the page images change.
-    const startedAt = Date.now();
-    const run = (compact: boolean) =>
-      converseText({
-        client: this.getBedrockClient(),
-        modelId: this.getModelId(),
-        label: compact ? 'smart-form.extract.compact' : 'smart-form.extract',
-        system: systemPrompt,
-        content: compact ? [...contentBlocks, { text: COMPACT_MODE_NOTE }] : contentBlocks,
-        maxTokens: EXTRACT_MAX_TOKENS,
-        temperature: 0,
-        timeoutMs: EXTRACT_TIMEOUT_MS,
-      });
+    const reply = await converseText({
+      client: this.getBedrockClient(),
+      modelId: this.getModelId(),
+      label: alreadyExtracted.length > 0 ? 'smart-form.extract.continue' : 'smart-form.extract',
+      system: systemPrompt,
+      content: contentBlocks,
+      maxTokens: EXTRACT_MAX_TOKENS,
+      temperature: 0,
+      timeoutMs: EXTRACT_TIMEOUT_MS,
+    });
 
-    let reply = await run(false);
-    if (reply.truncated && Date.now() - startedAt < COMPACT_RETRY_BEFORE_MS) {
-      logger.warn('[SmartFormService] extraction hit the token limit; retrying compact', { startPageIdx });
-      reply = await run(true);
-    }
-
-    let parsed: unknown;
+    // A cut reply keeps every field that came through whole; the caller asks
+    // for the rest of the page on the next poll.
+    const parsed: unknown = reply.truncated
+      ? recoverTruncatedJsonObject(reply.text)
+      : JSON.parse(extractJsonObjectSlice(reply.text));
     if (reply.truncated) {
-      // Still cut: keep every field that came through whole rather than lose
-      // the page (and the whole form) over its last few fields.
-      parsed = recoverTruncatedJsonObject(reply.text);
-      logger.warn('[SmartFormService] extraction truncated; kept the complete fields', {
+      logger.warn('[SmartFormService] extraction reply cut; continuing the page on the next poll', {
         startPageIdx,
         recovered: parsed !== null,
       });
-    } else {
-      parsed = JSON.parse(extractJsonObjectSlice(reply.text));
     }
 
     const sanitized = parsed ? sanitizeExtractedBatch(parsed, startPageIdx) : null;
     if (!sanitized) {
+      if (reply.truncated) return { batch: { sections: [] }, truncated: true };
       throw new Error('Estrutura extraída pela IA inválida');
     }
-    return sanitized;
+    return { batch: sanitized, truncated: reply.truncated };
   }
 
+  /**
+   * Appends a batch to the schema. Field and section ids are made unique, a
+   * field already extracted from this page (by printed label) is skipped, and
+   * a follow-up whose first section repeats the last one's title continues
+   * that section instead of opening a new one. Returns the labels it added.
+   */
   private mergeBatchIntoSchema(
     existing: SmartFormSchema,
-    batch: {
-      formTitle?: string;
-      language?: 'pt-BR' | 'en-US';
-      category?: string;
-      sections: SmartFormSection[];
-    },
+    batch: ExtractedBatch,
     startPageIdx: number,
     fallbackTitle: string,
-  ): SmartFormSchema {
-    const existingSections = existing.sections ?? [];
+    pageLabels: Set<string> = new Set(),
+  ): { merged: SmartFormSchema; added: string[] } {
+    const sections = (existing.sections ?? []).map((sec) => ({ ...sec, fields: [...sec.fields] }));
     const seenFieldIds = new Set<string>();
     const seenSectionIds = new Set<string>();
-
-    for (const sec of existingSections) {
+    for (const sec of sections) {
       seenSectionIds.add(sec.id);
       for (const fld of sec.fields) seenFieldIds.add(fld.id);
     }
+    const unique = (base: string, seen: Set<string>) => {
+      let id = base;
+      for (let n = 2; seen.has(id); n += 1) id = `${base}_p${startPageIdx + 1}_${n}`;
+      seen.add(id);
+      return id;
+    };
 
-    const appendedSections: SmartFormSection[] = [];
-    for (let sIdx = 0; sIdx < batch.sections.length; sIdx++) {
-      const sec = batch.sections[sIdx];
-      const baseSecId = seenSectionIds.has(sec.id)
-        ? `${sec.id}_p${startPageIdx + 1}_${sIdx + 1}`
-        : sec.id;
-      seenSectionIds.add(baseSecId);
-
-      const uniqueFields: SmartFormField[] = [];
-      for (let fIdx = 0; fIdx < sec.fields.length; fIdx++) {
-        const fld = sec.fields[fIdx];
-        const baseFldId = seenFieldIds.has(fld.id)
-          ? `${fld.id}_p${startPageIdx + 1}_${fIdx + 1}`
-          : fld.id;
-        seenFieldIds.add(baseFldId);
-        uniqueFields.push({ ...fld, id: baseFldId });
+    const added: string[] = [];
+    const seenLabels = new Set(pageLabels);
+    for (const [sIdx, sec] of batch.sections.entries()) {
+      const fields: SmartFormField[] = [];
+      for (const fld of sec.fields) {
+        const key = fieldKey(fld);
+        if (key && seenLabels.has(key)) continue;
+        if (key) {
+          seenLabels.add(key);
+          added.push(key);
+        }
+        fields.push({ ...fld, id: unique(fld.id, seenFieldIds) });
       }
 
-      appendedSections.push({
-        ...sec,
-        id: baseSecId,
-        fields: uniqueFields,
-      });
+      const last = sections[sections.length - 1];
+      const continuesLast =
+        sIdx === 0 && pageLabels.size > 0 && last && last.title.trim().toLowerCase() === sec.title.trim().toLowerCase();
+      if (continuesLast) {
+        last.fields.push(...fields);
+        continue;
+      }
+      if (fields.length === 0 && sec.fields.length > 0) continue;
+      sections.push({ ...sec, id: unique(sec.id, seenSectionIds), fields });
     }
 
+    const { extractProgress: _done, ...rest } = existing;
+    void _done;
     return {
-      formTitle: existing.formTitle || batch.formTitle || fallbackTitle,
-      language: existing.language || batch.language || 'pt-BR',
-      category: existing.category || batch.category || 'other',
-      sections: [...existingSections, ...appendedSections],
-      ...(existing.acroformFields ? { acroformFields: existing.acroformFields } : {}),
+      merged: {
+        ...rest,
+        formTitle: existing.formTitle || batch.formTitle || fallbackTitle,
+        language: existing.language || batch.language || 'pt-BR',
+        category: existing.category || batch.category || 'other',
+        sections,
+      },
+      added,
     };
   }
 

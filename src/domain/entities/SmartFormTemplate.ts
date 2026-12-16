@@ -144,6 +144,25 @@ export interface SmartFormCompileState {
   cursor: number;
   total: number;
   version: number;
+  /** Fields per compile call; halved when a reply is cut, so nothing is dropped. */
+  chunkSize?: number;
+  /** Consecutive failed compile calls (outage, timeout) before giving up. */
+  failures?: number;
+}
+
+/**
+ * A page whose extraction is still running across polls: the model's reply
+ * was cut (dense page) or the call failed. Cleared once the page is complete.
+ */
+export interface SmartFormExtractProgress {
+  /** 0-based page index being read. */
+  page: number;
+  /** Follow-up calls made for this page after cut replies. */
+  continuations: number;
+  /** Printed labels already extracted from this page, so a follow-up skips them. */
+  labels: string[];
+  /** Consecutive failed calls for this page. */
+  failures: number;
 }
 
 export interface SmartFormSection {
@@ -185,6 +204,7 @@ export interface SmartFormSchema {
   acroformFields?: AcroformFieldDescriptor[];
   scaleGroups?: SmartFormScaleGroup[];
   compile?: SmartFormCompileState;
+  extractProgress?: SmartFormExtractProgress;
   /** Set when the compiler recognizes a standardized instrument Vela knows. */
   knownInstrument?: KnownInstrumentId | null;
 }
