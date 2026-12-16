@@ -305,43 +305,84 @@ describe('SmartFormService', () => {
       expect(input.inferenceConfig.maxTokens).toBe(5000);
     });
 
-    it('retries a page in compact mode when the reply is cut at the token limit', async () => {
+    /** A repo whose template moves with every write, so polls chain like in production. */
+    function statefulRepo(repo: ReturnType<typeof makeHarness>['repo'], first: SmartFormTemplate) {
+      let current = first;
+      repo.findTemplateById.mockImplementation(async () => current);
+      repo.claimParsingBatch.mockImplementation(async () => current);
+      repo.finishParsingBatch.mockImplementation(async (_id, input) => {
+        current = makeTemplate({
+          pageCount: first.getPageCount(),
+          parsedPagesCount: input.parsedPagesCount,
+          schemaJson: input.schemaJson,
+          status: input.status,
+        });
+        return current;
+      });
+      repo.failTemplateParsing.mockImplementation(async (_id, msg) => {
+        current = makeTemplate({ status: 'failed', errorMessage: msg });
+        return current;
+      });
+      return () => current;
+    }
+    const reply = (text: string, stopReason = 'end_turn') => ({ output: { message: { content: [{ text }] } }, stopReason });
+    const f = (id: string, label: string) => ({ id, label, type: 'text' });
+
+    it('finishes a dense page across polls when the reply is cut, losing no field', async () => {
       const { service, repo, bedrockSend } = makeHarness();
-      const t = makeTemplate({ pageCount: 2, parsedPagesCount: 0, status: 'parsing' });
-      repo.findTemplateById.mockResolvedValue(t);
-      repo.claimParsingBatch.mockResolvedValue(t);
-      repo.finishParsingBatch.mockImplementation(async (_id, input) =>
-        makeTemplate({ parsedPagesCount: input.parsedPagesCount, schemaJson: input.schemaJson, status: input.status }),
-      );
-      const full = JSON.stringify({ sections: [{ id: 's', title: 'S', fields: [{ id: 'f1', label: 'Nome', type: 'text' }, { id: 'f2', label: 'Escola', type: 'text' }] }] });
+      const now = statefulRepo(repo, makeTemplate({ pageCount: 2, parsedPagesCount: 0, status: 'parsing' }));
+      const cut = '{"sections":[{"id":"s","title":"Sono","fields":[{"id":"f1","label":"Dorme bem?","type":"text"},{"id":"f2","label":"Acorda à noi';
       bedrockSend
-        .mockResolvedValueOnce({ output: { message: { content: [{ text: full.slice(0, 60) }] } }, stopReason: 'max_tokens' })
-        .mockResolvedValueOnce({ output: { message: { content: [{ text: full }] } }, stopReason: 'end_turn' });
+        .mockResolvedValueOnce(reply(cut, 'max_tokens'))
+        .mockResolvedValueOnce(
+          reply(JSON.stringify({ sections: [{ id: 's', title: 'Sono', fields: [f('f1', 'Dorme bem?'), f('f2', 'Acorda à noite?'), f('f3', 'Range os dentes?')] }] })),
+        );
 
-      const after = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+      const first = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+      expect(first.getParsedPagesCount()).toBe(0);
+      expect(first.getSchemaJson()?.extractProgress).toMatchObject({ page: 0, continuations: 1, labels: ['dorme bem?'] });
 
-      expect(bedrockSend).toHaveBeenCalledTimes(2);
-      const retry = bedrockSend.mock.calls[1][0].input.messages[0].content;
-      expect(retry[retry.length - 1].text).toContain('MODO COMPACTO');
-      expect(after.getSchemaJson()?.sections[0].fields.map((f) => f.id)).toEqual(['f1', 'f2']);
+      const second = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+      const followUp = bedrockSend.mock.calls[1][0].input.messages[0].content;
+      expect(followUp[followUp.length - 1].text).toContain('CONTINUAÇÃO');
+      expect(followUp[followUp.length - 1].text).toContain('dorme bem?');
+
+      expect(second.getParsedPagesCount()).toBe(1);
+      const schema = now().getSchemaJson();
+      expect(schema?.extractProgress).toBeUndefined();
+      // The repeated field is skipped and the follow-up continues the same section.
+      expect(schema?.sections).toHaveLength(1);
+      expect(schema?.sections[0].fields.map((x) => x.label)).toEqual(['Dorme bem?', 'Acorda à noite?', 'Range os dentes?']);
       expect(repo.failTemplateParsing).not.toHaveBeenCalled();
     });
 
-    it('keeps the complete fields when even the compact reply is cut', async () => {
+    it('stops following up when a cut follow-up brings nothing new', async () => {
       const { service, repo, bedrockSend } = makeHarness();
-      const t = makeTemplate({ pageCount: 2, parsedPagesCount: 0, status: 'parsing' });
-      repo.findTemplateById.mockResolvedValue(t);
-      repo.claimParsingBatch.mockResolvedValue(t);
-      repo.finishParsingBatch.mockImplementation(async (_id, input) =>
-        makeTemplate({ parsedPagesCount: input.parsedPagesCount, schemaJson: input.schemaJson, status: input.status }),
-      );
-      const cut =
-        '{"sections":[{"id":"s","title":"S","fields":[{"id":"f1","label":"Nome","type":"text"},{"id":"f2","label":"Esc';
-      bedrockSend.mockResolvedValue({ output: { message: { content: [{ text: cut }] } }, stopReason: 'max_tokens' });
+      statefulRepo(repo, makeTemplate({ pageCount: 2, parsedPagesCount: 0, status: 'parsing' }));
+      const cut = '{"sections":[{"id":"s","title":"S","fields":[{"id":"f1","label":"Nome","type":"text"},{"id":"f2","label":"Esc';
+      bedrockSend.mockResolvedValue(reply(cut, 'max_tokens'));
 
+      await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
       const after = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
 
-      expect(after.getSchemaJson()?.sections[0].fields.map((f) => f.id)).toEqual(['f1']);
+      expect(bedrockSend).toHaveBeenCalledTimes(2);
+      expect(after.getParsedPagesCount()).toBe(1);
+      expect(after.getSchemaJson()?.sections[0].fields.map((x) => x.id)).toEqual(['f1']);
+    });
+
+    it('reads the same page again after a passing AI failure', async () => {
+      const { service, repo, bedrockSend } = makeHarness();
+      statefulRepo(repo, makeTemplate({ pageCount: 2, parsedPagesCount: 0, status: 'parsing' }));
+      bedrockSend
+        .mockRejectedValueOnce(new Error('ThrottlingException'))
+        .mockResolvedValueOnce(reply(JSON.stringify({ sections: [{ id: 's', title: 'S', fields: [f('f1', 'Nome')] }] })));
+
+      const first = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+      expect(first.getStatus()).toBe('parsing');
+      expect(first.getParsedPagesCount()).toBe(0);
+
+      const second = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+      expect(second.getParsedPagesCount()).toBe(1);
       expect(repo.failTemplateParsing).not.toHaveBeenCalled();
     });
 
@@ -357,17 +398,15 @@ describe('SmartFormService', () => {
       expect(bedrockSend).not.toHaveBeenCalled();
     });
 
-    it('marks template failed with user-safe message on Bedrock error', async () => {
+    it('marks template failed with a user-safe message after repeated Bedrock errors', async () => {
       const { service, repo, bedrockSend } = makeHarness();
-      const parsingTemplate = makeTemplate({ status: 'parsing', parsedPagesCount: 0 });
-      repo.findTemplateById.mockResolvedValue(parsingTemplate);
-      repo.claimParsingBatch.mockResolvedValue(parsingTemplate);
+      statefulRepo(repo, makeTemplate({ status: 'parsing', parsedPagesCount: 0 }));
       bedrockSend.mockRejectedValue(new Error('AWS internal throttling detail'));
-      repo.failTemplateParsing.mockResolvedValue(
-        makeTemplate({ status: 'failed', errorMessage: 'Erro seguro' }),
-      );
 
-      const res = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+      let res = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+      res = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+      expect(res.getStatus()).toBe('parsing');
+      res = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
 
       expect(res.getStatus()).toBe('failed');
       expect(repo.failTemplateParsing).toHaveBeenCalledWith(
@@ -421,11 +460,40 @@ describe('SmartFormService', () => {
       expect(ok.getStatus()).toBe('ready');
       expect(ok.getSchemaJson()?.sections[0].fields[0].plainQuestion).toBe('Qual o nome de {crianca}?');
 
-      bedrockSend.mockRejectedValueOnce(new Error('throttled'));
-      const failed = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+      // Passing failures retry; only the third in a row falls back to the classic wizard.
+      bedrockSend.mockRejectedValue(new Error('throttled'));
+      let failed = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+      expect(failed.getStatus()).toBe('parsing');
+      expect(failed.getSchemaJson()?.compile).toMatchObject({ status: 'pending', failures: 1 });
+      repo.findTemplateById.mockResolvedValue(failed);
+      repo.claimParsingBatch.mockResolvedValue(failed);
+      failed = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+      repo.findTemplateById.mockResolvedValue(failed);
+      repo.claimParsingBatch.mockResolvedValue(failed);
+      failed = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
       expect(failed.getStatus()).toBe('ready');
       expect(failed.getSchemaJson()?.compile?.status).toBe('failed');
       expect(repo.failTemplateParsing).not.toHaveBeenCalled();
+    });
+
+    it('halves the compile chunk when a reply is cut instead of dropping it', async () => {
+      const { service, repo, bedrockSend } = makeHarness();
+      const schema: SmartFormSchema = {
+        sections: [{ id: 's', title: 'S', fields: [{ id: 'f1', label: 'Nome', type: 'text' }] }],
+        compile: { status: 'pending', cursor: 0, total: 1, version: 1 },
+      };
+      const t = makeTemplate({ pageCount: 1, parsedPagesCount: 1, status: 'parsing', schemaJson: schema });
+      repo.findTemplateById.mockResolvedValue(t);
+      repo.claimParsingBatch.mockResolvedValue(t);
+      repo.finishParsingBatch.mockImplementation(async (_id, input) =>
+        makeTemplate({ pageCount: 1, parsedPagesCount: input.parsedPagesCount, schemaJson: input.schemaJson, status: input.status }),
+      );
+      bedrockSend.mockResolvedValueOnce({ output: { message: { content: [{ text: '{"fields":[' }] } }, stopReason: 'max_tokens' });
+
+      const res = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+
+      expect(res.getStatus()).toBe('parsing');
+      expect(res.getSchemaJson()?.compile).toMatchObject({ status: 'pending', cursor: 0, chunkSize: 10 });
     });
 
     it('pre-fills today and items from the latest ATEC assessment as unverified', async () => {
