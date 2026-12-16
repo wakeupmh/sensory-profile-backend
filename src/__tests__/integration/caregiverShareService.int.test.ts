@@ -137,6 +137,13 @@ describe('CaregiverShareService', () => {
     expect(result.getCaregiverUserId()).toBe(OTHER_USER_ID);
   });
 
+  test('childForShare reads the child scoped to the share owner', async () => {
+    const query = jest.fn().mockResolvedValue({ rows: [{ id: CHILD_ID, name: 'Lia' }] });
+    const service = new CaregiverShareService(makeRepo(), { query } as unknown as import('pg').Pool);
+    await expect(service.childForShare(makeShare())).resolves.toEqual({ id: CHILD_ID, name: 'Lia' });
+    expect(query.mock.calls[0][1]).toEqual([CHILD_ID, OWNER_ID]);
+  });
+
   test('revoke throws NotFoundError when nothing was deleted', async () => {
     const repo = makeRepo({ revoke: jest.fn().mockResolvedValue(false) });
     const service = makeService({ repo });

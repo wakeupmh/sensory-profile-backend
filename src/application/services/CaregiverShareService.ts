@@ -44,6 +44,18 @@ export class CaregiverShareService {
     return accepted;
   }
 
+  /**
+   * The child an accepted share points at, so the new caregiver's app can
+   * switch to it right away. Scoped to the share's owner.
+   */
+  async childForShare(share: CaregiverShare): Promise<{ id: string; name: string } | null> {
+    const { rows } = await this.pool.query<{ id: string; name: string }>(
+      'SELECT id, name FROM children WHERE id = $1 AND user_id = $2',
+      [share.getChildId(), share.getOwnerUserId()],
+    );
+    return rows[0] ?? null;
+  }
+
   async revoke(id: string, ownerUserId: string): Promise<void> {
     const ok = await this.repo.revoke(id, ownerUserId);
     if (!ok) throw new NotFoundError('Compartilhamento com cuidador', id);

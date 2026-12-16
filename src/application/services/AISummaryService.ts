@@ -1,6 +1,11 @@
 import type { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime';
 import { ConsolidatedReportService, ConsolidatedSummary } from './ConsolidatedReportService';
-import { converseText, getSharedBedrockClient } from '../../infrastructure/ai/bedrockConverse';
+import { z } from 'zod';
+import {
+  converseText,
+  extractJsonObjectSlice,
+  getSharedBedrockClient,
+} from '../../infrastructure/ai/bedrockConverse';
 import logger from '../../infrastructure/utils/logger';
 
 const DEFAULT_MODEL_ID = 'us.amazon.nova-lite-v1:0';
@@ -20,6 +25,31 @@ Regras para toda resposta:
 - Não faça diagnósticos, não indique nem ajuste medicação e não dê recomendações clínicas; quando algo merecer atenção, sugira conversar com a equipe que acompanha a criança.
 - Use linguagem neutra em gênero ("a criança", "quem cuida").
 - Escreva em português brasileiro, em texto simples, sem markdown (sem asteriscos, sem cerquilhas). Para listas, use linhas que começam com "- ".`;
+
+export interface ConsultationBrief {
+  whatChanged: string;
+  currentTreatments: string;
+  suggestedQuestions: string[];
+}
+
+const consultationBriefSchema = z.object({
+  whatChanged: z.string().trim().max(3000).catch(''),
+  currentTreatments: z.string().trim().max(3000).catch(''),
+  suggestedQuestions: z.array(z.string().trim().min(1).max(400)).max(8).catch([]),
+});
+
+/**
+ * The model is asked for JSON with the three sections the brief screen shows.
+ * If it answers with prose anyway, the text is kept as "what changed" rather
+ * than lost, so the person still has something to print.
+ */
+export function parseConsultationBrief(raw: string): ConsultationBrief {
+  try {
+    return consultationBriefSchema.parse(JSON.parse(extractJsonObjectSlice(raw)));
+  } catch {
+    return { whatChanged: raw.trim().slice(0, 3000), currentTreatments: '', suggestedQuestions: [] };
+  }
+}
 
 export class AISummaryService {
   private readonly injectedClient: BedrockRuntimeClient | null;
@@ -187,25 +217,29 @@ PERGUNTA: ${this.stripNewlines(question)}`,
     userId: string,
     childId: string,
     periodDays: number = 90,
-  ): Promise<string> {
+  ): Promise<ConsultationBrief> {
     const summary = await this.consolidatedService.getSummary(userId, childId, periodDays);
 
-    return this.ask(
+    const raw = await this.ask(
       'consultation-brief',
       RECORD_SYSTEM_PROMPT,
       {
         cachedContext: this.buildDataContext(summary),
-        content: `TAREFA: Gere uma pauta de consulta objetiva para quem cuida levar impressa ou ler na consulta médica. Use exatamente estas três seções, nesta ordem, cada título sozinho numa linha:
+        content: `TAREFA: Prepare uma pauta de consulta objetiva para quem cuida levar impressa ou ler na consulta médica.
 
-1. O que mudou desde a última consulta (2-4 itens: progressos, novos sintomas, mudanças de comportamento)
-2. Medicamentos e tratamentos atuais (lista objetiva; se os dados sugerirem dúvidas, transforme-as em perguntas na seção 3)
-3. Perguntas sugeridas para o médico (3-5 perguntas concretas baseadas nos dados, por exemplo sobre uma avaliação recente ou um encaminhamento)
+Responda SOMENTE com um objeto JSON válido, sem cercas de código e sem texto antes ou depois, neste formato:
+{
+  "whatChanged": "2-4 linhas começando com hífen: progressos, novos sintomas, mudanças de comportamento desde a última consulta",
+  "currentTreatments": "linhas começando com hífen: medicamentos e tratamentos atuais",
+  "suggestedQuestions": ["3-5 perguntas concretas para o médico, baseadas nos dados"]
+}
 
-Seja conciso: cada seção deve caber em poucas linhas. Se não houver dados suficientes para uma seção, escreva "Sem informações suficientes no período" nela.`,
+Se não houver dados suficientes para um campo de texto, escreva "Sem informações suficientes no período" nele. As perguntas podem tratar de uma avaliação recente, de dúvidas sobre o tratamento atual ou de um encaminhamento.`,
       },
       1000,
       0.3,
     );
+    return parseConsultationBrief(raw);
   }
 
   /**
