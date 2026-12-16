@@ -1,9 +1,4 @@
-import {
-  BedrockRuntimeClient,
-  ConverseCommand,
-  type ContentBlock,
-  type ImageFormat,
-} from '@aws-sdk/client-bedrock-runtime';
+import type { BedrockRuntimeClient, ContentBlock, ImageFormat } from '@aws-sdk/client-bedrock-runtime';
 import { Pool } from 'pg';
 import { v7 as uuidv7 } from 'uuid';
 import { z } from 'zod';
@@ -23,6 +18,11 @@ import {
   ValidationError,
 } from '../../infrastructure/utils/errors/CustomErrors';
 import logger from '../../infrastructure/utils/logger';
+import {
+  converseText,
+  extractJsonObjectSlice,
+  getSharedBedrockClient,
+} from '../../infrastructure/ai/bedrockConverse';
 import {
   AcroformFieldDescriptor,
   NormalizedBox,
@@ -74,31 +74,12 @@ const MIME_TO_EXT: Record<string, string> = {
   'image/webp': 'webp',
 };
 
-interface BedrockClaudeResponse {
-  content?: Array<{ type: string; text?: string }>;
-}
-
 function toImageFormat(mime: string): ImageFormat {
   const base = mime.split(';')[0].trim().toLowerCase();
   if (base === 'image/png') return 'png';
   if (base === 'image/webp') return 'webp';
   if (base === 'image/gif') return 'gif';
   return 'jpeg';
-}
-
-function extractBedrockText(response: unknown): string {
-  const r = response as {
-    output?: { message?: { content?: Array<{ text?: string }> } };
-    body?: Uint8Array;
-  };
-  const converseText = r?.output?.message?.content?.find((b) => typeof b.text === 'string')?.text;
-  if (converseText) return converseText;
-  if (r?.body) {
-    const payload = JSON.parse(new TextDecoder().decode(r.body)) as BedrockClaudeResponse;
-    const legacyText = payload.content?.[0]?.text;
-    if (legacyText) return legacyText;
-  }
-  throw new Error('Resposta inválida do Bedrock');
 }
 
 const normalizedBoxSchema = z.object({
@@ -233,18 +214,6 @@ function tag(value: string | null | undefined): string {
   return `<dado>${escapeXml(String(value).replace(/[\n\r]+/g, ' ').trim())}</dado>`;
 }
 
-function extractJsonObjectSlice(raw: string): string {
-  const trimmed = raw.trim();
-  const fenceMatch = /```(?:json)?\s*([\s\S]*?)\s*```/i.exec(trimmed);
-  const candidate = fenceMatch ? fenceMatch[1].trim() : trimmed;
-  const start = candidate.indexOf('{');
-  const end = candidate.lastIndexOf('}');
-  if (start === -1 || end <= start) {
-    throw new Error('Resposta da IA não continha JSON válido');
-  }
-  return candidate.slice(start, end + 1);
-}
-
 function computeAgeLabel(birthDateIso: string | null): string | null {
   if (!birthDateIso) return null;
   const birth = new Date(birthDateIso);
@@ -334,16 +303,7 @@ export class SmartFormService extends BaseDomainService<
   }
 
   private getBedrockClient(): BedrockRuntimeClient {
-    if (this.bedrockClient) return this.bedrockClient;
-    const region = process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION;
-    if (!region) {
-      throw new ServiceUnavailableError(
-        'Serviço de IA temporariamente indisponível (AWS_REGION não configurada)',
-        'bedrock',
-      );
-    }
-    this.bedrockClient = new BedrockRuntimeClient({ region });
-    return this.bedrockClient;
+    return this.bedrockClient ?? getSharedBedrockClient();
   }
 
   async requestTemplateUpload(
@@ -525,21 +485,17 @@ export class SmartFormService extends BaseDomainService<
   }
 
   private async invokeCompile(schema: SmartFormSchema): Promise<unknown> {
-    const response = await this.getBedrockClient().send(
-      new ConverseCommand({
-        modelId: this.getModelId(),
-        system: [{ text: COMPILER_SYSTEM_PROMPT }],
-        messages: [
-          {
-            role: 'user',
-            content: [{ text: buildCompileUserMessage(schema, schema.compile?.cursor ?? 0) }],
-          },
-        ],
-        inferenceConfig: { maxTokens: 4096 },
-      }),
-    );
-    const rawText = extractBedrockText(response);
-    return JSON.parse(extractJsonObjectSlice(rawText));
+    const { text, truncated } = await converseText({
+      client: this.getBedrockClient(),
+      modelId: this.getModelId(),
+      label: 'smart-form.compile',
+      system: COMPILER_SYSTEM_PROMPT,
+      content: buildCompileUserMessage(schema, schema.compile?.cursor ?? 0),
+      maxTokens: 4096,
+      temperature: 0.2,
+    });
+    if (truncated) throw new Error('Compilação cortada no limite de tokens');
+    return JSON.parse(extractJsonObjectSlice(text));
   }
 
   async getTemplateSourceUrls(templateId: string, userId: string): Promise<TemplateSourceUrls> {
@@ -742,21 +698,25 @@ Regras:
 - Coordenadas em "target.box" e "options[].box" devem ser normalizadas entre 0 e 1 (origem no canto superior esquerdo da página), apontando para a área em branco ou caixa de seleção onde a resposta deve ser escrita/marcada na impressão.
 - Mapeie "velaPrefillKey" somente quando houver correspondência clara com os dados do prontuário Vela (nome da criança, nascimento, idade, medicações, diagnósticos/comorbidades, escola, plano escolar, terapeutas, perfil sensorial, aprendizados). Caso contrário, use null.
 - Se houver campos AcroForm listados, preencha "acroformFieldName" com o nome exato do campo correspondente.
-- Extraia apenas as páginas solicitadas neste lote (${startPageIdx + 1} a ${endPageIdx}).`;
+- Extraia apenas as páginas pedidas na mensagem.`;
 
     contentBlocks.push({
-      text: `Título sugerido: ${tag(template.getTitle())}\nArquivo: ${tag(template.getSourceFilename())}${acroformNote}\nExtraia todas as seções e campos visíveis das páginas ${startPageIdx + 1} até ${endPageIdx}.`,
+      text: `Título sugerido: ${tag(template.getTitle())}\nArquivo: ${tag(template.getSourceFilename())}${acroformNote}\nExtraia todas as seções e campos visíveis das páginas ${startPageIdx + 1} até ${endPageIdx}, e só delas.`,
     });
 
-    const command = new ConverseCommand({
+    // The system prompt is the same for every batch and every form, so it is
+    // cached; only the page images change.
+    const { text: rawText, truncated } = await converseText({
+      client: this.getBedrockClient(),
       modelId: this.getModelId(),
-      system: [{ text: systemPrompt }],
-      messages: [{ role: 'user', content: contentBlocks }],
-      inferenceConfig: { maxTokens: 4096 },
+      label: 'smart-form.extract',
+      system: systemPrompt,
+      content: contentBlocks,
+      maxTokens: 4096,
+      temperature: 0,
+      timeoutMs: 90_000,
     });
-
-    const response = await this.getBedrockClient().send(command);
-    const rawText = extractBedrockText(response);
+    if (truncated) throw new Error('Extração cortada no limite de tokens');
 
     const jsonSlice = extractJsonObjectSlice(rawText);
     const sanitized = sanitizeExtractedBatch(JSON.parse(jsonSlice), startPageIdx);
@@ -1072,32 +1032,24 @@ Regras:
       throw new ValidationError('O formulário ainda não está pronto para conversa');
     }
 
-    const response = await this.getBedrockClient().send(
-      new ConverseCommand({
-        modelId: this.getModelId(),
-        system: [{ text: CONVERSATION_SYSTEM_PROMPT }],
-        messages: [
-          {
-            role: 'user',
-            content: [
-              {
-                text: buildConversationUserMessage(schema, context.submission.getAnswersJson(), input),
-              },
-            ],
-          },
-        ],
-        inferenceConfig: { maxTokens: 1500 },
-      }),
-    );
+    const { text } = await converseText({
+      client: this.getBedrockClient(),
+      modelId: this.getModelId(),
+      label: 'smart-form.converse',
+      system: CONVERSATION_SYSTEM_PROMPT,
+      content: buildConversationUserMessage(schema, context.submission.getAnswersJson(), input),
+      maxTokens: 1500,
+      temperature: 0.4,
+    });
 
-    let rawText: string;
+    let rawJson: unknown;
     try {
-      rawText = extractBedrockText(response);
+      rawJson = JSON.parse(extractJsonObjectSlice(text));
     } catch {
+      // A reply that is not JSON is a model hiccup, not a server bug: 503, so
+      // the client can offer to try again.
       throw new ServiceUnavailableError('Resposta inválida do assistente de conversa', 'bedrock');
     }
-
-    const rawJson = JSON.parse(extractJsonObjectSlice(rawText));
     return validateConversationTurnOutput(rawJson, schema, input.locale ?? 'pt-BR');
   }
 

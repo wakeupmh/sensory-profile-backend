@@ -30,7 +30,7 @@ export class S3StorageService {
     const region = process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION;
     if (!region) {
       throw new ServiceUnavailableError(
-        'Serviço de armazenamento temporariamente indisponível (AWS_REGION não configurada)',
+        'Serviço de armazenamento temporariamente indisponível',
         's3',
       );
     }

@@ -212,7 +212,7 @@ export function validateConversationTurnOutput(
   const fallbackReply =
     locale === 'en-US'
       ? 'Got it — thank you for sharing that.'
-      : 'Entendi — obrigado por me contar isso.';
+      : 'Entendi, que bom que você contou.';
 
   if (!parsed.success) {
     return {

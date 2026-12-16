@@ -145,7 +145,7 @@ Para cada grupo de escala ("scaleGroups") recebido, escreva:
 
 Para cada seção ("sections") recebida, escreva o que a guia do Vela diz em volta desse bloco, num tom caloroso, simples e curto (até ~15 palavras cada), usando {crianca} quando falar da criança:
 - "intro": abre o bloco dizendo do que ele trata (ex.: "Agora algumas perguntas sobre barulhos e sons."). Não repita o título técnico.
-- "reactionHigh": dita quando o cuidador marcou quase tudo no lado "frequente/intenso". DESCREVA o que foi marcado e agradeça; NÃO diga se é bom ou ruim, NÃO interprete, NÃO diagnostique, NÃO prometa nada (ex.: "Pelo que você contou, sons fazem parte de muitos momentos de {crianca}. Obrigada por contar.").
+- "reactionHigh": dita quando o cuidador marcou quase tudo no lado "frequente/intenso". DESCREVA o que foi marcado e agradeça; NÃO diga se é bom ou ruim, NÃO interprete, NÃO diagnostique, NÃO prometa nada (ex.: "Pelo que você contou, sons fazem parte de muitos momentos de {crianca}. Que bom que você contou.").
 - "reactionLow": dita quando marcou quase tudo no lado "raro/leve", com as mesmas regras (ex.: "Pelo que você marcou, isso quase não aparece no dia a dia de {crianca}.").
 - Use null em "reactionHigh"/"reactionLow" quando a seção não for de perguntas com escala de frequência ou intensidade.
 
