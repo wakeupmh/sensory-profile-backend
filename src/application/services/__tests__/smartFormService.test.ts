@@ -254,7 +254,7 @@ describe('SmartFormService', () => {
   });
 
   describe('getTemplateWithAdvance (stepped claim-and-poll)', () => {
-    it('claims up to 3 pages per poll batch and merges into schema_json until ready', async () => {
+    it('reads one page per poll and merges it into schema_json until ready', async () => {
       const { service, repo, bedrockSend, storage } = makeHarness();
       const batch1Template = makeTemplate({ pageCount: 5, parsedPagesCount: 0, status: 'parsing' });
 
@@ -295,10 +295,54 @@ describe('SmartFormService', () => {
       expect(repo.finishParsingBatch).toHaveBeenCalledWith(
         TEMPLATE_ID,
         expect.objectContaining({
-          parsedPagesCount: 3,
+          parsedPagesCount: 1,
           status: 'parsing',
         }),
       );
+      // One page image per call, and the full output budget for it.
+      const input = bedrockSend.mock.calls[0][0].input;
+      expect(input.messages[0].content.filter((b: { image?: unknown }) => b.image)).toHaveLength(1);
+      expect(input.inferenceConfig.maxTokens).toBe(5000);
+    });
+
+    it('retries a page in compact mode when the reply is cut at the token limit', async () => {
+      const { service, repo, bedrockSend } = makeHarness();
+      const t = makeTemplate({ pageCount: 2, parsedPagesCount: 0, status: 'parsing' });
+      repo.findTemplateById.mockResolvedValue(t);
+      repo.claimParsingBatch.mockResolvedValue(t);
+      repo.finishParsingBatch.mockImplementation(async (_id, input) =>
+        makeTemplate({ parsedPagesCount: input.parsedPagesCount, schemaJson: input.schemaJson, status: input.status }),
+      );
+      const full = JSON.stringify({ sections: [{ id: 's', title: 'S', fields: [{ id: 'f1', label: 'Nome', type: 'text' }, { id: 'f2', label: 'Escola', type: 'text' }] }] });
+      bedrockSend
+        .mockResolvedValueOnce({ output: { message: { content: [{ text: full.slice(0, 60) }] } }, stopReason: 'max_tokens' })
+        .mockResolvedValueOnce({ output: { message: { content: [{ text: full }] } }, stopReason: 'end_turn' });
+
+      const after = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+
+      expect(bedrockSend).toHaveBeenCalledTimes(2);
+      const retry = bedrockSend.mock.calls[1][0].input.messages[0].content;
+      expect(retry[retry.length - 1].text).toContain('MODO COMPACTO');
+      expect(after.getSchemaJson()?.sections[0].fields.map((f) => f.id)).toEqual(['f1', 'f2']);
+      expect(repo.failTemplateParsing).not.toHaveBeenCalled();
+    });
+
+    it('keeps the complete fields when even the compact reply is cut', async () => {
+      const { service, repo, bedrockSend } = makeHarness();
+      const t = makeTemplate({ pageCount: 2, parsedPagesCount: 0, status: 'parsing' });
+      repo.findTemplateById.mockResolvedValue(t);
+      repo.claimParsingBatch.mockResolvedValue(t);
+      repo.finishParsingBatch.mockImplementation(async (_id, input) =>
+        makeTemplate({ parsedPagesCount: input.parsedPagesCount, schemaJson: input.schemaJson, status: input.status }),
+      );
+      const cut =
+        '{"sections":[{"id":"s","title":"S","fields":[{"id":"f1","label":"Nome","type":"text"},{"id":"f2","label":"Esc';
+      bedrockSend.mockResolvedValue({ output: { message: { content: [{ text: cut }] } }, stopReason: 'max_tokens' });
+
+      const after = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+
+      expect(after.getSchemaJson()?.sections[0].fields.map((f) => f.id)).toEqual(['f1']);
+      expect(repo.failTemplateParsing).not.toHaveBeenCalled();
     });
 
     it('skips Bedrock invocation when another poll already holds the batch claim', async () => {

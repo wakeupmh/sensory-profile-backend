@@ -8,6 +8,7 @@ import {
   pollTranscriptionJob,
 } from '../../infrastructure/transcription/TranscriptionService';
 import logger from '../../infrastructure/utils/logger';
+import type { TranscriptPolisher } from './transcriptPolish';
 
 export type VoiceNoteStatus = 'draft' | 'transcribing' | 'ready' | 'failed';
 
@@ -50,12 +51,15 @@ function toVoiceNote(row: VoiceNoteRow): VoiceNote {
  * descartável, e guardá-la seria acumular a voz da pessoa sem motivo.
  *
  * Não estrutura nada por IA: o campo de destino quer texto, não um relatório.
+ * Só um polimento opcional (pontuação e termos como TEA, PEI, fono) — que,
+ * se falhar, devolve o texto cru.
  */
 export class VoiceNoteService {
   constructor(
     private readonly pool: Pool,
     private readonly storage: S3StorageService,
     private readonly transcription: TranscriptionService,
+    private readonly polish: TranscriptPolisher = async (raw) => raw,
   ) {}
 
   async createDraft(
@@ -123,12 +127,13 @@ export class VoiceNoteService {
         return this.fail(row, 'A gravação não produziu nenhum texto — o áudio pode estar mudo ou muito curto.');
       }
 
+      const transcript = await this.polish(polled.transcript);
       const result = await this.pool.query(
         `UPDATE voice_notes
             SET status = 'ready', transcript = $1, error = NULL,
                 audio_storage_key = NULL, audio_mime_type = NULL, transcript_key = NULL
           WHERE id = $2 RETURNING *`,
-        [polled.transcript, row.id],
+        [transcript, row.id],
       );
       // Depois do UPDATE, e best-effort: o texto já está salvo, e uma falha do
       // S3 não deve transformar um ditado bem-sucedido em erro para o usuário.

@@ -179,3 +179,53 @@ function sliceBetween(raw: string, open: string, close: string): string {
   if (start === -1 || end <= start) throw new Error('sem JSON');
   return candidate.slice(start, end + 1);
 }
+
+/**
+ * Best effort for a JSON object cut off at the token limit: keeps everything
+ * up to the last complete array item or object member and closes the open
+ * brackets. Returns null when nothing complete can be saved.
+ */
+export function recoverTruncatedJsonObject(raw: string): unknown | null {
+  const start = raw.indexOf('{');
+  if (start === -1) return null;
+  const text = raw.slice(start);
+
+  const stack: string[] = [];
+  const cuts: Array<{ end: number; open: string[] }> = [];
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '{' || ch === '[') stack.push(ch);
+    else if (ch === '}' || ch === ']') {
+      stack.pop();
+      // A complete value just closed: cutting here leaves valid JSON once the
+      // still-open brackets are closed.
+      if (stack.length > 0) cuts.push({ end: i + 1, open: [...stack] });
+      else return safeParse(text.slice(0, i + 1));
+    }
+  }
+
+  for (let k = cuts.length - 1, tries = 0; k >= 0 && tries < 200; k -= 1, tries += 1) {
+    const { end, open } = cuts[k];
+    const closers = open.reverse().map((b) => (b === '{' ? '}' : ']')).join('');
+    const parsed = safeParse(text.slice(0, end) + closers);
+    if (parsed !== null) return parsed;
+  }
+  return null;
+}
+
+function safeParse(s: string): unknown | null {
+  try {
+    return JSON.parse(s) as unknown;
+  } catch {
+    return null;
+  }
+}

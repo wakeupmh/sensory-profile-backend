@@ -83,15 +83,13 @@ export class PushSubscriptionGoneError extends Error {
 export class WebPushService {
   private configured = false;
 
-  getPublicKey(): string {
-    const publicKey = process.env.VAPID_PUBLIC_KEY;
-    if (!publicKey) {
-      throw new ServiceUnavailableError(
-        'Serviço de notificações push temporariamente indisponível (VAPID_PUBLIC_KEY não configurada)',
-        'web-push',
-      );
-    }
-    return publicKey;
+  /**
+   * `null` when push isn't set up on this deployment. That is a normal state
+   * (no keys yet), not an outage: the app asks on every settings visit, and a
+   * 503 each time only filled the logs.
+   */
+  getPublicKey(): string | null {
+    return process.env.VAPID_PUBLIC_KEY || null;
   }
 
   private ensureConfigured(): void {

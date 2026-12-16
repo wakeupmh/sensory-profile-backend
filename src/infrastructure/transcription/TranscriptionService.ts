@@ -22,6 +22,8 @@ export type PollTranscriptionResult =
 
 export function mimeToAudioExtension(mimeType: string): string {
   if (mimeType.includes('mp4')) return 'mp4';
+  // iOS voice memos and Safari report AAC in an MP4 container as these.
+  if (mimeType.includes('m4a') || mimeType.includes('aac')) return 'm4a';
   if (mimeType.includes('mpeg') || mimeType.includes('mp3')) return 'mp3';
   if (mimeType.includes('ogg')) return 'ogg';
   if (mimeType.includes('wav')) return 'wav';

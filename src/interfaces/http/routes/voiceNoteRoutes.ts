@@ -5,11 +5,12 @@ import pool from '../../../infrastructure/database/connection';
 
 import { VoiceNoteController } from '../controllers/VoiceNoteController';
 import { VoiceNoteService } from '../../../application/services/VoiceNoteService';
+import { createTranscriptPolisher } from '../../../application/services/transcriptPolish';
 import { S3StorageService } from '../../../infrastructure/storage/S3StorageService';
 import { TranscriptionService } from '../../../infrastructure/transcription/TranscriptionService';
 
 const controller = new VoiceNoteController(
-  new VoiceNoteService(pool, new S3StorageService(), new TranscriptionService()),
+  new VoiceNoteService(pool, new S3StorageService(), new TranscriptionService(), createTranscriptPolisher()),
 );
 
 const router = Router();

@@ -10,7 +10,8 @@ export class PushSubscriptionController {
   constructor(private readonly service: PushSubscriptionService) {}
 
   getPublicKey = asyncHandler(async (_req: Request, res: Response) => {
-    jsonResponse(res, { publicKey: this.service.getPublicKey() });
+    const publicKey = this.service.getPublicKey();
+    jsonResponse(res, { configured: publicKey !== null, publicKey });
   });
 
   subscribe = asyncHandler(async (req: Request, res: Response) => {

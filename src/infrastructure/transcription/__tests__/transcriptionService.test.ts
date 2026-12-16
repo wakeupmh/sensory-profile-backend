@@ -12,6 +12,8 @@ describe('TranscriptionService shared helpers', () => {
     expect(mimeToAudioExtension('audio/wav')).toBe('wav');
     expect(mimeToAudioExtension('audio/flac')).toBe('flac');
     expect(mimeToAudioExtension('audio/webm')).toBe('webm');
+    expect(mimeToAudioExtension('audio/x-m4a')).toBe('m4a');
+    expect(mimeToAudioExtension('audio/aac')).toBe('m4a');
   });
 
   test('extractTranscript parses Transcribe JSON and tolerates invalid input', () => {
