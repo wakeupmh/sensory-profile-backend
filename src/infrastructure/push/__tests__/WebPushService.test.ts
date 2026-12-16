@@ -73,3 +73,20 @@ describe('WebPushService SSRF protection (S5)', () => {
     expect(webpush.sendNotification).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('WebPushService public key', () => {
+  const originalEnv = process.env;
+  afterEach(() => {
+    process.env = originalEnv;
+  });
+
+  test('returns null, not an outage, when push is not set up', () => {
+    process.env = { ...originalEnv, VAPID_PUBLIC_KEY: '' };
+    expect(new WebPushService().getPublicKey()).toBeNull();
+  });
+
+  test('returns the configured key', () => {
+    process.env = { ...originalEnv, VAPID_PUBLIC_KEY: 'pub' };
+    expect(new WebPushService().getPublicKey()).toBe('pub');
+  });
+});

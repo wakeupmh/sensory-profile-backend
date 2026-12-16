@@ -7,7 +7,7 @@ export class PushSubscriptionService {
     private readonly webPush: WebPushService,
   ) {}
 
-  getPublicKey(): string {
+  getPublicKey(): string | null {
     return this.webPush.getPublicKey();
   }
 

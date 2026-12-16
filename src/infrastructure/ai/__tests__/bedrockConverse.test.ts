@@ -6,6 +6,7 @@ import {
   extractJsonArraySlice,
   extractJsonObjectSlice,
   promptCacheEnabled,
+  recoverTruncatedJsonObject,
 } from '../bedrockConverse';
 
 jest.mock('../../utils/logger', () => ({
@@ -121,5 +122,28 @@ describe('JSON slicing', () => {
     expect(extractJsonObjectSlice('Claro!\n```json\n{"a":1}\n```')).toBe('{"a":1}');
     expect(extractJsonArraySlice('aqui: [1,2] fim')).toBe('[1,2]');
     expect(() => extractJsonObjectSlice('nada')).toThrow();
+  });
+});
+
+describe('recoverTruncatedJsonObject', () => {
+  it('keeps the complete fields and closes what was left open', () => {
+    const cut =
+      '{"formTitle":"Ficha","sections":[{"id":"s1","fields":[{"id":"f1","label":"Nome"},{"id":"f2","label":"Nasc';
+    expect(recoverTruncatedJsonObject(cut)).toEqual({
+      formTitle: 'Ficha',
+      sections: [{ id: 's1', fields: [{ id: 'f1', label: 'Nome' }] }],
+    });
+  });
+
+  it('ignores brackets inside strings', () => {
+    const cut = '{"sections":[{"id":"s1","fields":[{"id":"f1","label":"Use [x] ou {y}"}]},{"id":"s2","fie';
+    expect(recoverTruncatedJsonObject(cut)).toEqual({
+      sections: [{ id: 's1', fields: [{ id: 'f1', label: 'Use [x] ou {y}' }] }],
+    });
+  });
+
+  it('returns a complete object as is, and null when nothing complete exists', () => {
+    expect(recoverTruncatedJsonObject('ok: {"a":1} fim')).toEqual({ a: 1 });
+    expect(recoverTruncatedJsonObject('{"formTitle":"Fic')).toBeNull();
   });
 });

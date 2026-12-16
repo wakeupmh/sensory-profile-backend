@@ -23,6 +23,7 @@ import {
   converseText,
   extractJsonObjectSlice,
   getSharedBedrockClient,
+  recoverTruncatedJsonObject,
 } from '../../infrastructure/ai/bedrockConverse';
 import {
   AcroformFieldDescriptor,
@@ -66,7 +67,21 @@ const DEFAULT_MODEL_ID = 'us.amazon.nova-lite-v1:0';
 
 export const MAX_SMART_FORM_PAGES = 15;
 export const MAX_SMART_FORM_BYTES = 25 * 1024 * 1024; // 25MB
-export const MAX_PAGES_PER_PARSE_BATCH = 3;
+/**
+ * One page per poll: each Bedrock call stays well inside the Lambda's 60s,
+ * a dense page has the whole output budget to itself, and the client sees
+ * progress page by page.
+ */
+export const MAX_PAGES_PER_PARSE_BATCH = 1;
+/** Nova Lite's output ceiling is 5,000 tokens. */
+const EXTRACT_MAX_TOKENS = 5000;
+/** Leaves room in the 60s Lambda for S3, the database and a compact retry. */
+const EXTRACT_TIMEOUT_MS = 40_000;
+/** A compact retry only starts if the first call left this much time. */
+const COMPACT_RETRY_BEFORE_MS = 22_000;
+
+const COMPACT_MODE_NOTE =
+  'MODO COMPACTO: a resposta anterior passou do limite de tamanho. Para cada campo, omita "helperHint" e "originalLabel", use "description" curta e não repita texto. Mantenha todos os campos.';
 
 const MIME_TO_EXT: Record<string, string> = {
   'application/pdf': 'pdf',
@@ -495,7 +510,8 @@ export class SmartFormService extends BaseDomainService<
       label: 'smart-form.compile',
       system: COMPILER_SYSTEM_PROMPT,
       content: buildCompileUserMessage(schema, schema.compile?.cursor ?? 0),
-      maxTokens: 4096,
+      maxTokens: EXTRACT_MAX_TOKENS,
+      timeoutMs: EXTRACT_TIMEOUT_MS,
       temperature: 0.2,
     });
     if (truncated) throw new Error('Compilação cortada no limite de tokens');
@@ -710,20 +726,39 @@ Regras:
 
     // The system prompt is the same for every batch and every form, so it is
     // cached; only the page images change.
-    const { text: rawText, truncated } = await converseText({
-      client: this.getBedrockClient(),
-      modelId: this.getModelId(),
-      label: 'smart-form.extract',
-      system: systemPrompt,
-      content: contentBlocks,
-      maxTokens: 4096,
-      temperature: 0,
-      timeoutMs: 90_000,
-    });
-    if (truncated) throw new Error('Extração cortada no limite de tokens');
+    const startedAt = Date.now();
+    const run = (compact: boolean) =>
+      converseText({
+        client: this.getBedrockClient(),
+        modelId: this.getModelId(),
+        label: compact ? 'smart-form.extract.compact' : 'smart-form.extract',
+        system: systemPrompt,
+        content: compact ? [...contentBlocks, { text: COMPACT_MODE_NOTE }] : contentBlocks,
+        maxTokens: EXTRACT_MAX_TOKENS,
+        temperature: 0,
+        timeoutMs: EXTRACT_TIMEOUT_MS,
+      });
 
-    const jsonSlice = extractJsonObjectSlice(rawText);
-    const sanitized = sanitizeExtractedBatch(JSON.parse(jsonSlice), startPageIdx);
+    let reply = await run(false);
+    if (reply.truncated && Date.now() - startedAt < COMPACT_RETRY_BEFORE_MS) {
+      logger.warn('[SmartFormService] extraction hit the token limit; retrying compact', { startPageIdx });
+      reply = await run(true);
+    }
+
+    let parsed: unknown;
+    if (reply.truncated) {
+      // Still cut: keep every field that came through whole rather than lose
+      // the page (and the whole form) over its last few fields.
+      parsed = recoverTruncatedJsonObject(reply.text);
+      logger.warn('[SmartFormService] extraction truncated; kept the complete fields', {
+        startPageIdx,
+        recovered: parsed !== null,
+      });
+    } else {
+      parsed = JSON.parse(extractJsonObjectSlice(reply.text));
+    }
+
+    const sanitized = parsed ? sanitizeExtractedBatch(parsed, startPageIdx) : null;
     if (!sanitized) {
       throw new Error('Estrutura extraída pela IA inválida');
     }

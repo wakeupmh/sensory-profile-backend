@@ -9,6 +9,9 @@ import { z } from 'zod';
 const ALLOWED_AUDIO_TYPES = [
   'audio/webm',
   'audio/mp4',
+  'audio/x-m4a',
+  'audio/m4a',
+  'audio/aac',
   'audio/mpeg',
   'audio/mp3',
   'audio/ogg',

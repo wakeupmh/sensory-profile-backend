@@ -137,6 +137,24 @@ describe('VoiceNoteService', () => {
     expect(update?.sql).toContain('audio_storage_key = NULL');
   });
 
+  test('the polished transcript is what gets saved', async () => {
+    const row = baseRow({ status: 'transcribing', transcribe_job_name: 'job-1', transcript_key: 'out.json' });
+    const { pool, calls } = makePool({ selectRow: row, updatedRow: baseRow({ status: 'ready', transcript: 'x' }) });
+    const { storage, transcription } = makeCollaborators({
+      getJob: jest.fn().mockResolvedValue({ status: 'completed', outputKey: 'out.json' }),
+      getObjectText: jest.fn().mockResolvedValue(OUTPUT),
+    });
+    const polish = jest.fn().mockResolvedValue('Dormiu mal; acordou três vezes.');
+    const service = new VoiceNoteService(pool, storage, transcription, polish);
+
+    await service.get(USER, NOTE);
+    await flush();
+
+    expect(polish).toHaveBeenCalledWith('Dormiu mal, acordou três vezes.');
+    const update = calls.find((c) => c.sql.includes("status = 'ready'"));
+    expect(update?.params[0]).toBe('Dormiu mal; acordou três vezes.');
+  });
+
   test('a failed discard does not turn a good dictation into an error', async () => {
     const row = baseRow({ status: 'transcribing', transcribe_job_name: 'job-1', transcript_key: 'out.json' });
     const { pool } = makePool({
