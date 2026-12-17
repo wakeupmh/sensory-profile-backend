@@ -46,6 +46,19 @@ const HOUR = 60 * 60 * 1000;
  * usuário autenticado podia disparar tantos quantos o teto global de IP
  * permitisse (600/15min).
  */
+/** Live dictation: one per field filled by voice, so roomier than a full transcription. */
+export const liveTranscriptionLimiter = perUserLimiter({
+  windowMs: HOUR,
+  max: 90,
+  message: 'Muitos ditados seguidos. Tente novamente em uma hora.',
+});
+
+export const transcriptPolishLimiter = perUserLimiter({
+  windowMs: HOUR,
+  max: 90,
+  message: 'Muitos ditados seguidos. Tente novamente em uma hora.',
+});
+
 export const transcriptionLimiter = perUserLimiter({
   windowMs: HOUR,
   max: 30,

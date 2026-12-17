@@ -55,7 +55,7 @@ resource "aws_cloudfront_response_headers_policy" "frontend" {
     }
 
     content_security_policy {
-      content_security_policy = "default-src 'self'; script-src 'self' 'sha256-wC58P7jggMEfT6iq8QtVGupCRrBFStGYx+fqV9U/Ivc='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://*.amazonaws.com; media-src 'self' data: blob: https://*.amazonaws.com; frame-src 'self' blob: https://*.amazonaws.com; connect-src 'self' ${local.api_origin} https://*.supabase.co wss://*.supabase.co https://*.amazonaws.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+      content_security_policy = "default-src 'self'; script-src 'self' 'sha256-wC58P7jggMEfT6iq8QtVGupCRrBFStGYx+fqV9U/Ivc='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://*.amazonaws.com; media-src 'self' data: blob: https://*.amazonaws.com; frame-src 'self' blob: https://*.amazonaws.com; connect-src 'self' ${local.api_origin} https://*.supabase.co wss://*.supabase.co https://*.amazonaws.com wss://transcribestreaming.${var.aws_region}.amazonaws.com:8443; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
       override                = true
     }
   }
