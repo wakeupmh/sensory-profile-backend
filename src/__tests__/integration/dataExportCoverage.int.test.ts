@@ -25,6 +25,9 @@ const INTENTIONALLY_EXCLUDED = new Set([
   // Link secreto do feed .ics: é uma credencial de leitura, não dado a
   // exportar. Os eventos saem da agenda das crianças, que já são exportadas.
   'calendar_feeds',
+  // Fila interna de arquivos que o S3 recusou apagar numa eliminação: a conta
+  // já não existe quando a chave chega aqui, e não há dado do titular nela.
+  'pending_storage_deletions',
 ]);
 
 function extractTablesFromMigrations(): string[] {

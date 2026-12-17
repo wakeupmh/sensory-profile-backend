@@ -17,6 +17,11 @@ export class ConsentService {
     return toStatus(await this.repo.findLatest(userId));
   }
 
+  /** Whether this user accepted the term the app shows today. */
+  async hasAcceptedCurrent(userId: string): Promise<boolean> {
+    return (await this.repo.findLatest(userId))?.version === CURRENT_CONSENT_VERSION;
+  }
+
   /** Only the current term can be accepted: an old version means the client showed an outdated text. */
   async accept(userId: string, version: string): Promise<ConsentStatus> {
     if (version !== CURRENT_CONSENT_VERSION) {

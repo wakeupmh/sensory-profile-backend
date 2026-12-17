@@ -3,12 +3,13 @@ import pool from '../../../infrastructure/database/connection';
 import { SmartFormPartService } from '../../../application/services/SmartFormPartService';
 import { SmartFormPartController } from '../controllers/SmartFormPartController';
 import { accessLogService, domainRouter } from './domainRouter';
+import { requireConsent } from '../middleware/consentMiddleware';
 
 /** Mounts the routes; exported so tests can mount them with their own service. */
 export function buildSmartFormPartRouter(controller: SmartFormPartController): Router {
   const secure = domainRouter();
   secure.get('/submissions/:submissionId', controller.list);
-  secure.post('/submissions/:submissionId', controller.create);
+  secure.post('/submissions/:submissionId', requireConsent, controller.create);
   secure.delete('/submissions/:submissionId/:id', controller.remove);
 
   // `/public/:token` is PUBLIC (whoever opens the link has no session), so it

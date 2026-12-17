@@ -88,6 +88,7 @@ function makePool(config: MockPoolConfig = {}) {
       return Promise.resolve(makeQueryResult([]));
     }
     if (sql.startsWith('UPDATE ')) return Promise.resolve(makeQueryResult([]));
+    if (sql.includes('INSERT INTO pending_storage_deletions')) return Promise.resolve(makeQueryResult([]));
     if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return Promise.resolve(makeQueryResult([]));
     throw new Error(`Unexpected query: ${sql}`);
   });
@@ -154,20 +155,36 @@ describe('AccountErasureService', () => {
       const { storage, deleteObject } = makeStorage();
       const service = new AccountErasureService(pool, storage);
 
-      const count = await service.deleteStorageKeys(['a', 'b', 'c']);
+      const result = await service.deleteStorageKeys(['a', 'b', 'c']);
 
       expect(deleteObject).toHaveBeenCalledTimes(3);
-      expect(count).toBe(3);
+      expect(result).toEqual({ deleted: 3, pending: 0 });
     });
 
-    test('one failed delete does not block the others', async () => {
-      const { pool } = makePool();
-      const { storage } = makeStorage((key) => (key === 'bad' ? Promise.reject(new Error('S3 error')) : Promise.resolve()));
+    test('one failed delete does not block the others, and is queued for the cleanup', async () => {
+      const { pool, calls } = makePool();
+      const { storage, deleteObject } = makeStorage((key) =>
+        key === 'bad' ? Promise.reject(new Error('S3 error')) : Promise.resolve(),
+      );
       const service = new AccountErasureService(pool, storage);
 
-      const count = await service.deleteStorageKeys(['good-1', 'bad', 'good-2']);
+      const result = await service.deleteStorageKeys(['good-1', 'bad', 'good-2']);
 
-      expect(count).toBe(2);
+      expect(result).toEqual({ deleted: 2, pending: 1 });
+      // Retried before giving up: a throttle usually clears in a second.
+      expect(deleteObject.mock.calls.filter(([k]) => k === 'bad')).toHaveLength(3);
+      const queued = calls.find((c) => c.sql.includes('INSERT INTO pending_storage_deletions'));
+      expect(queued?.params[0]).toEqual(['bad']);
+    });
+
+    test('a blip that clears on retry is not queued', async () => {
+      const { pool, calls } = makePool();
+      let tries = 0;
+      const { storage } = makeStorage(() => (++tries === 1 ? Promise.reject(new Error('SlowDown')) : Promise.resolve()));
+      const service = new AccountErasureService(pool, storage);
+
+      expect(await service.deleteStorageKeys(['k'])).toEqual({ deleted: 1, pending: 0 });
+      expect(calls.some((c) => c.sql.includes('pending_storage_deletions'))).toBe(false);
     });
   });
 

@@ -33,6 +33,7 @@ import { PgProfessionalNoteRepository } from '../../../infrastructure/repositori
 import { AccessLogController } from '../controllers/AccessLogController';
 
 import { CaregiverShareController } from '../controllers/CaregiverShareController';
+import { requireConsent } from '../middleware/consentMiddleware';
 
 const repo = new PgChildRepository();
 const service = new ChildService(repo);
@@ -97,7 +98,7 @@ router.get(
   accountController.exportChild.bind(accountController),
 );
 router.get('/:childId/shares', childShareController.list.bind(childShareController));
-router.post('/:childId/shares', childShareController.grant.bind(childShareController));
+router.post('/:childId/shares', requireConsent, childShareController.grant.bind(childShareController));
 router.delete('/:childId/shares/:professionalId', childShareController.revoke.bind(childShareController));
 router.get('/:childId/notes', professionalNoteController.listForOwner.bind(professionalNoteController));
 router.get('/:childId/access-logs', accessLogController.list.bind(accessLogController));

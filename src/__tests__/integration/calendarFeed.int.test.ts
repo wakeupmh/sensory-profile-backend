@@ -13,6 +13,7 @@ import request from 'supertest';
 import express, { NextFunction, Request, Response } from 'express';
 import { randomUUID } from 'crypto';
 import pool from 'infrastructure/database/connection';
+import { CURRENT_CONSENT_VERSION } from 'domain/entities/Consent';
 import { errorHandler } from 'infrastructure/utils/errors/ErrorHandler';
 
 jest.mock('../../interfaces/http/middleware/authMiddleware', () => ({
@@ -50,6 +51,11 @@ const tokenFrom = (url: string) => url.slice(url.lastIndexOf('/') + 1, -'.ics'.l
 
 beforeAll(async () => {
   process.env.PUBLIC_API_URL = 'https://api.test.example/';
+  // Creating a link someone else opens needs the owner's consent.
+  await pool.query(
+    `INSERT INTO consents (id, user_id, version) VALUES (gen_random_uuid(), $1, $3), (gen_random_uuid(), $2, $3)`,
+    [owner, helper, CURRENT_CONSENT_VERSION],
+  );
 
   await pool.query(
     `INSERT INTO children (id, user_id, name, birth_date) VALUES
@@ -101,6 +107,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await pool.query('DELETE FROM children WHERE id = ANY($1::uuid[])', [[anaId, bentoId, caioId]]);
   await pool.query('DELETE FROM calendar_feeds WHERE user_id = ANY($1)', [[owner, helper, stranger, otherOwner]]);
+  await pool.query('DELETE FROM consents WHERE user_id = ANY($1)', [[owner, helper]]);
   delete process.env.PUBLIC_API_URL;
   await pool.end().catch(() => undefined);
 });

@@ -3,6 +3,7 @@ import { LearningService } from '../../../application/services/LearningService';
 import { LearningController } from '../controllers/LearningController';
 import { perUserLimiter } from '../middleware/rateLimiters';
 import { domainRouter } from './domainRouter';
+import { requireConsent } from '../middleware/consentMiddleware';
 
 const learningRepo = new PgLearningRepository();
 const learningService = new LearningService(learningRepo);
@@ -18,7 +19,7 @@ const extractLearningsLimiter = perUserLimiter({
 const router = domainRouter();
 
 // Registered before '/:id' routes so '/extract' is never matched as an ':id'.
-router.post('/extract', extractLearningsLimiter, controller.extract.bind(controller));
+router.post('/extract', extractLearningsLimiter, requireConsent, controller.extract.bind(controller));
 
 router.get('/', controller.list.bind(controller));
 router.get('/:id', controller.getById.bind(controller));

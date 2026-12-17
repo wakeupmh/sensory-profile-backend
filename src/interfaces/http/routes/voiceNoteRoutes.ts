@@ -8,6 +8,7 @@ import { VoiceNoteService } from '../../../application/services/VoiceNoteService
 import { createTranscriptPolisher } from '../../../application/services/transcriptPolish';
 import { S3StorageService } from '../../../infrastructure/storage/S3StorageService';
 import { TranscriptionService } from '../../../infrastructure/transcription/TranscriptionService';
+import { requireConsent } from '../middleware/consentMiddleware';
 
 const controller = new VoiceNoteController(
   new VoiceNoteService(pool, new S3StorageService(), new TranscriptionService(), createTranscriptPolisher()),
@@ -22,7 +23,7 @@ const router = Router();
 router.use(authMiddleware);
 
 router.post('/', uploadUrlLimiter, controller.create.bind(controller));
-router.post('/:id/transcribe', transcriptionLimiter, controller.start.bind(controller));
+router.post('/:id/transcribe', transcriptionLimiter, requireConsent, controller.start.bind(controller));
 router.get('/:id', controller.getById.bind(controller));
 
 export default router;

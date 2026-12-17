@@ -1,10 +1,18 @@
 import { Pool } from 'pg';
 import { S3StorageService } from '../../infrastructure/storage/S3StorageService';
+import logger from '../../infrastructure/utils/logger';
 
 export interface AccountErasureResult {
   childrenDeleted: number;
   storageObjectsDeleted: number;
+  /** Files S3 refused even after retries; queued for the scheduled cleanup. */
+  storageObjectsPending: number;
 }
+
+/** Waits between attempts at one S3 delete: a throttle or blip usually clears. */
+const DELETE_RETRY_DELAYS_MS = [200, 800];
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * LGPD Art. 18 VI (eliminação) support. Two jobs:
@@ -164,9 +172,51 @@ export class AccountErasureService {
     ];
   }
 
-  async deleteStorageKeys(keys: string[]): Promise<number> {
-    const results = await Promise.allSettled(keys.map((key) => this.storage.deleteObject(key)));
-    return results.filter((r) => r.status === 'fulfilled').length;
+  /**
+   * Deletes every key, retrying each a couple of times. A key S3 still
+   * refuses is queued in `pending_storage_deletions` for the scheduled
+   * cleanup: by now the rows are gone, so the queue is the last reference to
+   * the file. Returns how many were deleted now and how many were queued.
+   */
+  async deleteStorageKeys(keys: string[]): Promise<{ deleted: number; pending: number }> {
+    const results = await Promise.allSettled(keys.map((key) => this.deleteWithRetry(key)));
+    const failed = keys
+      .map((key, i) => ({ key, result: results[i] }))
+      .filter((r): r is { key: string; result: PromiseRejectedResult } => r.result.status === 'rejected');
+    if (failed.length > 0) {
+      logger.warn('[AccountErasure] storage objects not deleted; queued for retry', { count: failed.length });
+      await this.queueForRetry(failed.map((f) => ({ key: f.key, error: errorText(f.result.reason) })));
+    }
+    return { deleted: keys.length - failed.length, pending: failed.length };
+  }
+
+  private async deleteWithRetry(key: string): Promise<void> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await this.storage.deleteObject(key);
+        return;
+      } catch (e) {
+        if (attempt >= DELETE_RETRY_DELAYS_MS.length) throw e;
+        await wait(DELETE_RETRY_DELAYS_MS[attempt]);
+      }
+    }
+  }
+
+  private async queueForRetry(items: Array<{ key: string; error: string }>): Promise<void> {
+    try {
+      await this.pool.query(
+        `INSERT INTO pending_storage_deletions (storage_key, attempts, last_error, last_tried_at)
+         SELECT k, 1, e, CURRENT_TIMESTAMP FROM unnest($1::text[], $2::text[]) AS t(k, e)
+         ON CONFLICT (storage_key) DO NOTHING`,
+        [items.map((i) => i.key), items.map((i) => i.error)],
+      );
+    } catch (e) {
+      // The rows are already gone, so this log line is the only trace left.
+      logger.error('[AccountErasure] could not queue undeleted storage objects', {
+        count: items.length,
+        error: errorText(e),
+      });
+    }
   }
 
   /**
@@ -318,8 +368,12 @@ export class AccountErasureService {
 
     // After the commit, deliberately: if the DB work fails we want the files
     // still there, not deleted out from under rows that survived.
-    const storageObjectsDeleted = await this.deleteStorageKeys(storageKeys);
+    const { deleted, pending } = await this.deleteStorageKeys(storageKeys);
 
-    return { childrenDeleted, storageObjectsDeleted };
+    return { childrenDeleted, storageObjectsDeleted: deleted, storageObjectsPending: pending };
   }
+}
+
+function errorText(e: unknown): string {
+  return (e instanceof Error ? e.message : String(e)).slice(0, 500);
 }
