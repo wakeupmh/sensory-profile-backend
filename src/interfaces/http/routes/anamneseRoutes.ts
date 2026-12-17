@@ -10,6 +10,7 @@ import { ResourceShareController } from '../controllers/ResourceShareController'
 import { AnamneseNotFoundError } from '../../../infrastructure/utils/errors/CustomErrors';
 import { professionalRepository } from './professionalRoutes';
 import { accessLogService } from './domainRouter';
+import { requireConsent } from '../middleware/consentMiddleware';
 
 const anamneseRepository = new PgAnamneseRepository();
 const anamneseService = new AnamneseService(anamneseRepository);
@@ -63,7 +64,7 @@ router.delete(
 // Per-professional share grants (named "shares" to distinguish from the
 // public-token share above).
 router.get('/:id/shares', anamneseShareController.list.bind(anamneseShareController));
-router.post('/:id/shares', anamneseShareController.grant.bind(anamneseShareController));
+router.post('/:id/shares', requireConsent, anamneseShareController.grant.bind(anamneseShareController));
 router.delete(
   '/:id/shares/:professionalId',
   anamneseShareController.revoke.bind(anamneseShareController)

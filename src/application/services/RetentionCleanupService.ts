@@ -13,7 +13,12 @@ export interface RetentionCleanupResult {
   reminderNotificationsDeleted: number;
   dailyReportAudiosExpired: number;
   voiceNotesDeleted: number;
+  /** Files an erasure could not delete at the time, deleted now. */
+  pendingStorageDeleted: number;
 }
+
+/** One run's share of the retry queue: enough to drain it, small enough for the Lambda timeout. */
+const PENDING_STORAGE_BATCH = 200;
 
 function retentionDays(envVar: string, fallback: number): number {
   const raw = process.env[envVar];
@@ -58,7 +63,41 @@ export class RetentionCleanupService {
       reminderNotificationsDeleted: reminderNotificationsResult.rowCount ?? 0,
       dailyReportAudiosExpired: await this.expireDailyReportAudio(),
       voiceNotesDeleted: await this.deleteExpiredVoiceNotes(),
+      pendingStorageDeleted: await this.retryPendingStorageDeletions(),
     };
+  }
+
+  /**
+   * Second chance for files an account or child erasure could not delete
+   * (see AccountErasureService.deleteStorageKeys). A key leaves the queue
+   * only once S3 confirms; otherwise its attempt count goes up and the next
+   * run tries again, oldest first.
+   */
+  private async retryPendingStorageDeletions(): Promise<number> {
+    const { rows } = await this.pool.query<{ storage_key: string }>(
+      `SELECT storage_key FROM pending_storage_deletions
+        ORDER BY last_tried_at NULLS FIRST, created_at
+        LIMIT ${PENDING_STORAGE_BATCH}`,
+    );
+    let deleted = 0;
+    for (const { storage_key: key } of rows) {
+      try {
+        await this.storage.deleteObject(key);
+        await this.pool.query(`DELETE FROM pending_storage_deletions WHERE storage_key = $1`, [key]);
+        deleted += 1;
+      } catch (e) {
+        await this.pool.query(
+          `UPDATE pending_storage_deletions
+              SET attempts = attempts + 1, last_error = $2, last_tried_at = CURRENT_TIMESTAMP
+            WHERE storage_key = $1`,
+          [key, (e instanceof Error ? e.message : String(e)).slice(0, 500)],
+        );
+      }
+    }
+    if (rows.length > deleted) {
+      logger.warn('[RetentionCleanup] storage objects still pending deletion', { count: rows.length - deleted });
+    }
+    return deleted;
   }
 
   /**

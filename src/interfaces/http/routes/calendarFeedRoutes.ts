@@ -5,6 +5,7 @@ import { perUserLimiter } from '../middleware/rateLimiters';
 import { CalendarFeedService } from '../../../application/services/CalendarFeedService';
 import { CalendarFeedController } from '../controllers/CalendarFeedController';
 import { accessLogService } from './domainRouter';
+import { requireConsent } from '../middleware/consentMiddleware';
 
 const controller = new CalendarFeedController(new CalendarFeedService(pool), accessLogService);
 
@@ -12,7 +13,7 @@ const controller = new CalendarFeedController(new CalendarFeedService(pool), acc
 export const calendarFeedApiRouter = Router();
 calendarFeedApiRouter.use(authMiddleware);
 calendarFeedApiRouter.get('/', controller.get);
-calendarFeedApiRouter.post('/', controller.rotate);
+calendarFeedApiRouter.post('/', requireConsent, controller.rotate);
 calendarFeedApiRouter.delete('/', controller.revoke);
 
 /**

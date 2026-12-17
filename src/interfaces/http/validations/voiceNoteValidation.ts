@@ -10,3 +10,10 @@ export const createVoiceNoteSchema = z.object({
   // Transcribe, não pela API, então sem tamanho não há risco de memória.
   sizeBytes: z.number().int().positive().max(MAX_VOICE_NOTE_BYTES).optional(),
 });
+
+/** A dictation's text, sent back for the punctuation pass after live transcription. */
+export const MAX_POLISH_CHARS = 8000;
+
+export const polishTranscriptSchema = z.object({
+  text: z.string().trim().min(1).max(MAX_POLISH_CHARS),
+});

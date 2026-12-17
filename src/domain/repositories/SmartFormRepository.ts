@@ -88,9 +88,11 @@ export interface SmartFormRepository {
       schemaJson: SmartFormSchema;
       status: SmartFormTemplateStatus;
       errorMessage?: string | null;
+      /** The claim this batch holds; the write is skipped once it is stale. */
+      claimedAt: Date | null;
     },
   ): Promise<SmartFormTemplate | null>;
-  failTemplateParsing(id: string, errorMessage: string): Promise<SmartFormTemplate | null>;
+  failTemplateParsing(id: string, errorMessage: string, claimedAt: Date | null): Promise<SmartFormTemplate | null>;
   deleteTemplate(id: string, userId: string): Promise<boolean>;
 
   // Submissions (child-scoped via defineTable + queryUtils)

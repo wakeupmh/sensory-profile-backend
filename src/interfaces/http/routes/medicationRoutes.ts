@@ -8,6 +8,7 @@ import { PgDocumentRepository } from '../../../infrastructure/repositories/PgDoc
 import { S3StorageService } from '../../../infrastructure/storage/S3StorageService';
 import pool from '../../../infrastructure/database/connection';
 import { perUserLimiter } from '../middleware/rateLimiters';
+import { requireConsent } from '../middleware/consentMiddleware';
 
 const medicationRepository = new PgMedicationRepository();
 const medicationService = new MedicationService(medicationRepository);
@@ -29,6 +30,7 @@ router.get('/', medicationController.list.bind(medicationController));
 router.post(
   '/read-prescription',
   prescriptionReadLimiter,
+  requireConsent,
   prescriptionController.readPrescription,
 );
 router.get('/:id', medicationController.getById.bind(medicationController));

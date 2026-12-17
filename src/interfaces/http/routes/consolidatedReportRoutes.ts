@@ -10,6 +10,7 @@ import { ConsolidatedReportController } from '../controllers/ConsolidatedReportC
 import { AiInsightsController } from '../controllers/AiInsightsController';
 import { perUserLimiter } from '../middleware/rateLimiters';
 import { accessLogService, domainRouter } from './domainRouter';
+import { requireConsent } from '../middleware/consentMiddleware';
 
 // Module-level DI
 const reportShareRepo = new PgReportShareRepository();
@@ -43,23 +44,24 @@ const aiQuestionLimiter = perUserLimiter({
 // de `domainRouter`.
 const secure = domainRouter();
 secure.get('/summary', controller.getSummary.bind(controller));
-secure.post('/shares', controller.createShare.bind(controller));
+secure.post('/shares', requireConsent, controller.createShare.bind(controller));
 secure.get('/shares', controller.listShares.bind(controller));
 secure.get('/shares/:id/token', controller.revealShareToken.bind(controller));
 secure.delete('/shares/:id', controller.deleteShare.bind(controller));
-secure.post('/ai-summary', aiSummaryLimiter, controller.generateAISummary.bind(controller));
+secure.post('/ai-summary', aiSummaryLimiter, requireConsent, controller.generateAISummary.bind(controller));
 
 // Persisted summary history (distinct from the ephemeral /ai-summary above)
-secure.post('/ai-summaries', aiSummaryLimiter, aiInsightsController.generateAndSave.bind(aiInsightsController));
+secure.post('/ai-summaries', aiSummaryLimiter, requireConsent, aiInsightsController.generateAndSave.bind(aiInsightsController));
 secure.get('/ai-summaries', aiInsightsController.list.bind(aiInsightsController));
 
 // Free-text Q&A grounded in the same consolidated data
-secure.post('/ai-question', aiQuestionLimiter, aiInsightsController.askQuestion.bind(aiInsightsController));
+secure.post('/ai-question', aiQuestionLimiter, requireConsent, aiInsightsController.askQuestion.bind(aiInsightsController));
 
 // Structured brief formatted for an upcoming medical appointment (not persisted)
 secure.post(
   '/consultation-brief',
   aiSummaryLimiter,
+  requireConsent,
   aiInsightsController.getConsultationBrief.bind(aiInsightsController),
 );
 

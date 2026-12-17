@@ -60,6 +60,9 @@ data "aws_iam_policy_document" "backend_lambda" {
       "transcribe:StartTranscriptionJob",
       "transcribe:GetTranscriptionJob",
       "transcribe:DeleteTranscriptionJob",
+      # Live dictation: the backend presigns a WebSocket URL with this role
+      # and the browser streams the audio straight to Transcribe.
+      "transcribe:StartStreamTranscriptionWebSocket",
     ]
     resources = ["*"]
   }

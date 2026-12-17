@@ -14,12 +14,16 @@
  *  6.  job falhado também descarta o áudio
  *  7.  gravação muda vira `failed`, não um texto vazio
  *  8.  um ditado de outro usuário é invisível
+ *  9.  um soluço da AWS ao consultar o job não apaga o áudio
+ * 10.  startTranscription é idempotente e reivindica antes de iniciar o job
+ * 11.  um poll atrasado não sobrescreve um ditado já salvo
  */
 
 import { Pool } from 'pg';
 import { VoiceNoteService } from 'application/services/VoiceNoteService';
 import { S3StorageService } from 'infrastructure/storage/S3StorageService';
 import { TranscriptionService } from 'infrastructure/transcription/TranscriptionService';
+import { ServiceUnavailableError } from 'infrastructure/utils/errors/CustomErrors';
 
 const USER = 'user-1';
 const NOTE = '33333333-3333-3333-3333-333333333333';
@@ -29,6 +33,7 @@ type Row = Record<string, unknown>;
 function baseRow(overrides: Row = {}): Row {
   return {
     id: NOTE,
+    user_id: USER,
     status: 'draft',
     transcript: null,
     error: null,
@@ -40,7 +45,7 @@ function baseRow(overrides: Row = {}): Row {
   };
 }
 
-function makePool(config: { selectRow?: Row | null; updatedRow?: Row } = {}) {
+function makePool(config: { selectRow?: Row | null; updatedRow?: Row; updateMisses?: boolean } = {}) {
   const calls: Array<{ sql: string; params: unknown[] }> = [];
   const query = jest.fn().mockImplementation((sql: string, params: unknown[] = []) => {
     calls.push({ sql, params });
@@ -48,7 +53,9 @@ function makePool(config: { selectRow?: Row | null; updatedRow?: Row } = {}) {
     if (sql.includes('SELECT * FROM voice_notes')) {
       return Promise.resolve({ rows: config.selectRow ? [config.selectRow] : [] });
     }
-    if (sql.includes('UPDATE voice_notes')) return Promise.resolve({ rows: [config.updatedRow ?? baseRow()] });
+    if (sql.includes('UPDATE voice_notes')) {
+      return Promise.resolve({ rows: config.updateMisses ? [] : [config.updatedRow ?? baseRow()] });
+    }
     throw new Error(`Unexpected query: ${sql}`);
   });
   return { pool: { query } as unknown as Pool, calls };
@@ -229,5 +236,78 @@ describe('VoiceNoteService', () => {
     await expect(service.get(USER, NOTE)).rejects.toThrow();
     // O escopo é do usuário, não só do id.
     expect(calls[0].params).toEqual([NOTE, USER]);
+  });
+  test('a transient AWS error while polling keeps the note and its audio', async () => {
+    const row = baseRow({ status: 'transcribing', transcribe_job_name: 'job-1' });
+    const deleteObject = jest.fn().mockResolvedValue(undefined);
+    const { pool, calls } = makePool({ selectRow: row });
+    const { storage, transcription } = makeCollaborators({
+      getJob: jest.fn().mockRejectedValue(new ServiceUnavailableError('throttled', 'Transcribe')),
+      deleteObject,
+    });
+    const service = new VoiceNoteService(pool, storage, transcription);
+
+    const note = await service.get(USER, NOTE);
+    await flush();
+
+    expect(note.status).toBe('transcribing');
+    expect(deleteObject).not.toHaveBeenCalled();
+    expect(calls.some((c) => c.sql.includes('UPDATE voice_notes'))).toBe(false);
+  });
+
+  test('a failure clears the audio keys it deletes', async () => {
+    const row = baseRow({ status: 'transcribing', transcribe_job_name: 'job-1' });
+    const { pool, calls } = makePool({ selectRow: row, updatedRow: baseRow({ status: 'failed' }) });
+    const { storage, transcription } = makeCollaborators({
+      getJob: jest.fn().mockResolvedValue({ status: 'failed', failureReason: 'Unsupported media' }),
+    });
+    const service = new VoiceNoteService(pool, storage, transcription);
+
+    await service.get(USER, NOTE);
+    const update = calls.find((c) => c.sql.includes("status = 'failed'"));
+    expect(update?.sql).toContain('audio_storage_key = NULL');
+  });
+
+  test('startTranscription on a note already transcribing starts no second job', async () => {
+    const { pool } = makePool({ selectRow: baseRow({ status: 'transcribing', transcribe_job_name: 'job-1' }) });
+    const { storage, transcription } = makeCollaborators();
+    const service = new VoiceNoteService(pool, storage, transcription);
+
+    expect((await service.startTranscription(USER, NOTE)).status).toBe('transcribing');
+    expect(transcription.startJob).not.toHaveBeenCalled();
+  });
+
+  test('startTranscription claims the note before starting the job', async () => {
+    const { pool, calls } = makePool({
+      selectRow: baseRow(),
+      updatedRow: baseRow({ status: 'transcribing', transcribe_job_name: 'job-x' }),
+    });
+    const { storage, transcription } = makeCollaborators();
+    const service = new VoiceNoteService(pool, storage, transcription);
+
+    const note = await service.startTranscription(USER, NOTE);
+
+    expect(note.status).toBe('transcribing');
+    expect(transcription.startJob).toHaveBeenCalledTimes(1);
+    const claim = calls.find((c) => c.sql.includes("status = 'transcribing'") || c.sql.includes("status='transcribing'"));
+    expect(claim?.sql).toMatch(/status IN \('draft', ?'failed'\)/);
+  });
+
+  test('a late poll does not overwrite a note another poll already saved', async () => {
+    const row = baseRow({ status: 'transcribing', transcribe_job_name: 'job-1', transcript_key: 'out.json' });
+    const deleteObject = jest.fn().mockResolvedValue(undefined);
+    const { pool } = makePool({ selectRow: row, updateMisses: true });
+    const { storage, transcription } = makeCollaborators({
+      getJob: jest.fn().mockResolvedValue({ status: 'completed', outputKey: 'out.json' }),
+      getObjectText: jest.fn().mockResolvedValue(OUTPUT),
+      deleteObject,
+    });
+    const service = new VoiceNoteService(pool, storage, transcription);
+
+    await service.get(USER, NOTE);
+    await flush();
+
+    // The winning poll discards the audio; the loser must not touch it.
+    expect(deleteObject).not.toHaveBeenCalled();
   });
 });

@@ -15,6 +15,7 @@ import type { Pool } from 'pg';
 import { DataExportService } from '../../application/services/DataExportService';
 import { AccountErasureService } from '../../application/services/AccountErasureService';
 import { S3StorageService } from '../../infrastructure/storage/S3StorageService';
+import { CURRENT_CONSENT_VERSION } from '../../domain/entities/Consent';
 
 // `jose` v6 ships pure ESM; bridge `createRemoteJWKSet` + `jwtVerify` in Jest's
 // CJS runtime with real HTTP JWKS fetching and Node `crypto` RS256 verification
@@ -154,11 +155,17 @@ beforeAll(async () => {
      VALUES ($1, $2, $3, 'Terapeuta Teste', 'terapia_ocupacional', $4, NOW())`,
     [careTeamMemberRowId, childId, memberUserId, ownerUserId],
   );
+  // Sending a child's data to the AI needs the owner's consent.
+  await dbPool.query(
+    `INSERT INTO consents (id, user_id, version) VALUES (gen_random_uuid(), $1, $2)`,
+    [ownerUserId, CURRENT_CONSENT_VERSION],
+  );
 }, 30000);
 
 afterAll(async () => {
   try {
     await dbPool?.query(`DELETE FROM children WHERE id = $1`, [childId]);
+    await dbPool?.query(`DELETE FROM consents WHERE user_id = $1`, [ownerUserId]);
     await dbPool?.end();
   } finally {
     await new Promise<void>((resolve) => {

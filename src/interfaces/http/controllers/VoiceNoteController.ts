@@ -1,13 +1,47 @@
 import { Request, Response } from 'express';
 import { VoiceNoteService } from '../../../application/services/VoiceNoteService';
-import { createVoiceNoteSchema } from '../validations/voiceNoteValidation';
+import { createVoiceNoteSchema, polishTranscriptSchema } from '../validations/voiceNoteValidation';
+import type { TranscriptPolisher } from '../../../application/services/transcriptPolish';
+import type { LiveTranscriptionSession } from '../../../infrastructure/transcription/LiveTranscriptionSigner';
+import { ServiceUnavailableError } from '../../../infrastructure/utils/errors/CustomErrors';
 import { asyncHandler } from '../../../infrastructure/utils/errors/ErrorHandler';
 import logger from '../../../infrastructure/utils/logger';
 import { assertValidId, requireUserId } from './controllerUtils';
 import { jsonResponse } from '../utils/response';
 
+export interface LiveDictation {
+  /** Null when live transcription is switched off: the client then records and uploads. */
+  createSession: (() => Promise<LiveTranscriptionSession>) | null;
+  polish: TranscriptPolisher;
+}
+
 export class VoiceNoteController {
-  constructor(private readonly service: VoiceNoteService) {}
+  constructor(
+    private readonly service: VoiceNoteService,
+    private readonly live?: LiveDictation,
+  ) {}
+
+  /** A one-minute URL for the browser to stream the dictation straight to Transcribe. */
+  startLive = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+    const userId = requireUserId(req);
+    if (!this.live?.createSession) {
+      throw new ServiceUnavailableError('Transcrição ao vivo indisponível', 'Transcribe');
+    }
+    logger.info(`[voiceNote.live] userId=${userId}`);
+    jsonResponse(res, await this.live.createSession());
+  });
+
+  /**
+   * Punctuation pass for text that was transcribed live. The polisher already
+   * falls back to the text it was given on any error, so this never fails a
+   * dictation that the caregiver can already see.
+   */
+  polish = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+    requireUserId(req);
+    const { text } = polishTranscriptSchema.parse(req.body);
+    const polished = this.live ? await this.live.polish(text) : text;
+    jsonResponse(res, { text: polished });
+  });
 
   create = asyncHandler(async (req: Request, res: Response): Promise<void> => {
     const userId = requireUserId(req);

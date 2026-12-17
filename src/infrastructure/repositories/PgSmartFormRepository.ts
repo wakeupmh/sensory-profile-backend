@@ -116,13 +116,14 @@ export class PgSmartFormRepository implements SmartFormRepository {
       schemaJson: SmartFormSchema;
       status: SmartFormTemplateStatus;
       errorMessage?: string | null;
+      claimedAt: Date | null;
     },
   ): Promise<SmartFormTemplate | null> {
     return this.templateRepo.finishParsingBatch(id, input);
   }
 
-  failTemplateParsing(id: string, errorMessage: string): Promise<SmartFormTemplate | null> {
-    return this.templateRepo.failTemplateParsing(id, errorMessage);
+  failTemplateParsing(id: string, errorMessage: string, claimedAt: Date | null): Promise<SmartFormTemplate | null> {
+    return this.templateRepo.failTemplateParsing(id, errorMessage, claimedAt);
   }
 
   deleteTemplate(id: string, userId: string): Promise<boolean> {

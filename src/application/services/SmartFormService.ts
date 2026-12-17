@@ -469,12 +469,14 @@ export class SmartFormService extends BaseDomainService<
           schemaJson: { ...existingSchema, extractProgress: { ...progress, failures } },
           status: 'parsing',
           errorMessage: null,
+          claimedAt: claimed.getParsingStartedAt(),
         });
         return retry ?? claimed;
       }
       const failed = await this.smartFormRepo.failTemplateParsing(
         templateId,
         'Não foi possível ler os campos deste formulário. Tente enviar páginas mais nítidas ou tente novamente.',
+        claimed.getParsingStartedAt(),
       );
       return failed ?? claimed;
     }
@@ -510,6 +512,7 @@ export class SmartFormService extends BaseDomainService<
         },
         status: 'parsing',
         errorMessage: null,
+        claimedAt: claimed.getParsingStartedAt(),
       });
       return next ?? claimed;
     }
@@ -525,6 +528,7 @@ export class SmartFormService extends BaseDomainService<
       schemaJson: compileNext ? startCompile(merged) : merged,
       status: nextStatus,
       errorMessage: null,
+      claimedAt: claimed.getParsingStartedAt(),
     });
     return finished ?? claimed;
   }
@@ -543,6 +547,7 @@ export class SmartFormService extends BaseDomainService<
         schemaJson,
         status,
         errorMessage: null,
+        claimedAt: claimed.getParsingStartedAt(),
       });
 
     if (!isCompilePending(schema)) {

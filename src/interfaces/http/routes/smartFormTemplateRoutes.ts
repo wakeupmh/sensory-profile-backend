@@ -7,6 +7,7 @@ import { SmartFormService } from '../../../application/services/SmartFormService
 import { SmartFormController } from '../controllers/SmartFormController';
 import { authMiddleware } from '../middleware/authMiddleware';
 import { perUserLimiter, uploadUrlLimiter } from '../middleware/rateLimiters';
+import { requireConsent } from '../middleware/consentMiddleware';
 
 const HOUR = 60 * 60 * 1000;
 const smartFormParseLimiter = perUserLimiter({
@@ -33,7 +34,7 @@ router.use(authMiddleware);
 
 router.post('/', uploadUrlLimiter, controller.requestTemplateUpload.bind(controller));
 router.get('/', controller.listTemplates.bind(controller));
-router.post('/:id/parse', smartFormParseLimiter, controller.startParsing.bind(controller));
+router.post('/:id/parse', smartFormParseLimiter, requireConsent, controller.startParsing.bind(controller));
 router.get('/:id', controller.getTemplate.bind(controller));
 router.get('/:id/source-url', controller.getTemplateSourceUrls.bind(controller));
 router.delete('/:id', controller.deleteTemplate.bind(controller));

@@ -8,6 +8,7 @@ import { S3StorageService } from '../../../infrastructure/storage/S3StorageServi
 import { TranscriptionService } from '../../../infrastructure/transcription/TranscriptionService';
 import { AISummaryService } from '../../../application/services/AISummaryService';
 import { ConsolidatedReportService } from '../../../application/services/ConsolidatedReportService';
+import { requireConsent } from '../middleware/consentMiddleware';
 
 const aiService = new AISummaryService(new ConsolidatedReportService(pool));
 const dailyReportService = new DailyReportService(
@@ -29,8 +30,8 @@ const router = domainRouter();
 router.get('/', controller.list.bind(controller));
 router.post('/', uploadUrlLimiter, controller.create.bind(controller));
 router.get('/:id', controller.getById.bind(controller));
-router.patch('/:id', aiDailyReportLimiter, controller.update.bind(controller));
-router.post('/:id/transcribe', transcriptionLimiter, controller.start.bind(controller));
+router.patch('/:id', aiDailyReportLimiter, requireConsent, controller.update.bind(controller));
+router.post('/:id/transcribe', transcriptionLimiter, requireConsent, controller.start.bind(controller));
 router.get('/:id/audio', controller.getAudioUrl.bind(controller));
 router.delete('/:id', controller.remove.bind(controller));
 

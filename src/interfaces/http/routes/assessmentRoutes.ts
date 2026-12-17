@@ -12,6 +12,7 @@ import { PgAssessmentShareRepository } from '../../../infrastructure/repositorie
 import { ResourceShareController } from '../controllers/ResourceShareController';
 import { AssessmentNotFoundError } from '../../../infrastructure/utils/errors/CustomErrors';
 import { professionalRepository } from './professionalRoutes';
+import { requireConsent } from '../middleware/consentMiddleware';
 
 const assessmentRepository = new PgAssessmentRepository();
 const responseRepository = new PgResponseRepository();
@@ -65,7 +66,7 @@ router.delete('/:id', assessmentController.deleteAssessment.bind(assessmentContr
 
 // Per-professional share grants
 router.get('/:id/shares', assessmentShareController.list.bind(assessmentShareController));
-router.post('/:id/shares', assessmentShareController.grant.bind(assessmentShareController));
+router.post('/:id/shares', requireConsent, assessmentShareController.grant.bind(assessmentShareController));
 router.delete(
   '/:id/shares/:professionalId',
   assessmentShareController.revoke.bind(assessmentShareController)

@@ -409,10 +409,10 @@ describe('SmartFormService', () => {
       res = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
 
       expect(res.getStatus()).toBe('failed');
-      expect(repo.failTemplateParsing).toHaveBeenCalledWith(
-        TEMPLATE_ID,
-        expect.not.stringContaining('AWS internal'),
-      );
+      expect(repo.failTemplateParsing).toHaveBeenCalledTimes(1);
+      const [failedId, message] = repo.failTemplateParsing.mock.calls[0];
+      expect(failedId).toBe(TEMPLATE_ID);
+      expect(message).not.toContain('AWS internal');
     });
   });
 

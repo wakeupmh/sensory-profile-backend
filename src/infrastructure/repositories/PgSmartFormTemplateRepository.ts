@@ -44,6 +44,18 @@ const TEMPLATE_TABLE = defineTable({
   } satisfies ColumnsFor<SmartFormTemplateProps>,
 });
 
+/**
+ * A batch writes only while it still holds the claim it was given. A re-parse
+ * (which clears the claim) or a takeover after the claim timed out (which
+ * stamps a new one) makes a slow, stale batch's write a no-op instead of
+ * overwriting the newer run. Compared within 1ms: JS dates drop microseconds.
+ */
+const STILL_CLAIMED = (param: string): string =>
+  `status = 'parsing'
+         AND parsing_started_at IS NOT NULL
+         AND ${param}::timestamptz IS NOT NULL
+         AND abs(extract(epoch FROM parsing_started_at - ${param}::timestamptz)) < 0.001`;
+
 export class PgSmartFormTemplateRepository {
   private toTemplate(row: Record<string, unknown>): SmartFormTemplate {
     return new SmartFormTemplate(TEMPLATE_TABLE.mapRow(row));
@@ -110,6 +122,7 @@ export class PgSmartFormTemplateRepository {
       schemaJson: SmartFormSchema;
       status: SmartFormTemplateStatus;
       errorMessage?: string | null;
+      claimedAt: Date | null;
     },
   ): Promise<SmartFormTemplate | null> {
     const result = await pool.query(
@@ -119,7 +132,7 @@ export class PgSmartFormTemplateRepository {
            status = $4,
            error_message = $5,
            parsing_started_at = NULL
-       WHERE id = $1
+       WHERE id = $1 AND ${STILL_CLAIMED('$6')}
        RETURNING *`,
       [
         id,
@@ -127,20 +140,25 @@ export class PgSmartFormTemplateRepository {
         JSON.stringify(input.schemaJson),
         input.status,
         input.errorMessage ?? null,
+        input.claimedAt,
       ],
     );
     return result.rows.length === 0 ? null : this.toTemplate(result.rows[0]);
   }
 
-  async failTemplateParsing(id: string, errorMessage: string): Promise<SmartFormTemplate | null> {
+  async failTemplateParsing(
+    id: string,
+    errorMessage: string,
+    claimedAt: Date | null,
+  ): Promise<SmartFormTemplate | null> {
     const result = await pool.query(
       `UPDATE smart_form_templates
        SET status = 'failed',
            error_message = $2,
            parsing_started_at = NULL
-       WHERE id = $1
+       WHERE id = $1 AND ${STILL_CLAIMED('$3')}
        RETURNING *`,
-      [id, errorMessage],
+      [id, errorMessage, claimedAt],
     );
     return result.rows.length === 0 ? null : this.toTemplate(result.rows[0]);
   }
