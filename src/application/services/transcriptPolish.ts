@@ -5,13 +5,14 @@ import logger from '../../infrastructure/utils/logger';
 const DEFAULT_MODEL_ID = 'us.amazon.nova-lite-v1:0';
 // Runs inside the client's poll request: a slow model must not hold it.
 const POLISH_TIMEOUT_MS = 8_000;
-const MAX_POLISH_CHARS = 6_000;
+const MAX_POLISH_CHARS = 8_000;
+const SHORT_CLIP_CHAR_CUSHION = 4;
 
-const POLISH_SYSTEM_PROMPT = `Você revisa transcrições automáticas de áudio em português do Brasil, ditadas por quem cuida de uma criança autista.
+const POLISH_SYSTEM_PROMPT = `Você revisa transcrições automáticas de áudio em português do Brasil, ditadas por quem cuida de uma criança autista ou neurodivergente.
 
 Corrija SOMENTE:
 - pontuação, letras maiúsculas e quebras de frase;
-- palavras que o reconhecimento de voz claramente errou, quando o termo correto é óbvio pelo contexto. Exemplos de termos do cotidiano: TEA, TDAH, PEI, AT (acompanhante terapêutico), fono (fonoaudiologia), TO (terapia ocupacional), ABA, CAA, BPC, nomes de remédios (por exemplo risperidona, metilfenidato, aripiprazol, melatonina).
+- palavras que o reconhecimento de voz claramente errou, quando o termo correto é óbvio pelo contexto. Exemplos de termos do cotidiano: TEA, TDAH, PEI, PDI, AT (acompanhante terapêutico), fono (fonoaudiologia), TO (terapia ocupacional), ABA, CAA, BPC, CIPTEA, laudo, crise, estereotipia, estereotipias, ecolalia, seletividade alimentar, sobrecarga sensorial, desregulação, integração sensorial, neuropediatra, psicopedagoga, e nomes de remédios (por exemplo risperidona, metilfenidato, Ritalina, Concerta, Venvanse, lisdexanfetamina, aripiprazol, melatonina, canabidiol, CBD).
 
 Nunca:
 - acrescente, resuma, interprete ou opine;
@@ -32,10 +33,17 @@ export function polishEnabled(): boolean {
  * invented, so the caregiver's own words win.
  */
 export function acceptPolished(raw: string, polished: string | undefined): string {
-  const out = (polished ?? '').trim().replace(/^["“]|["”]$/g, '').trim();
+  const out = (polished ?? '')
+    .trim()
+    .replace(/^```(?:\w+)?\s*|\s*```$/g, '')
+    .trim()
+    .replace(/^["“]|["”]$/g, '')
+    .trim();
   if (!out) return raw;
-  const ratio = out.length / Math.max(1, raw.length);
-  if (ratio < 0.8 || ratio > 1.3) return raw;
+  const rawLen = Math.max(1, raw.trim().length);
+  const minLen = Math.max(1, Math.floor(rawLen * 0.8) - SHORT_CLIP_CHAR_CUSHION);
+  const maxLen = Math.ceil(rawLen * 1.3) + SHORT_CLIP_CHAR_CUSHION;
+  if (out.length < minLen || out.length > maxLen) return raw;
   return out;
 }
 

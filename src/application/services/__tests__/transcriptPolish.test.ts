@@ -18,11 +18,20 @@ describe('transcript polish', () => {
     delete process.env.VOICE_TRANSCRIPT_POLISH;
   });
 
-  it('returns the punctuated text and sends only the transcript', async () => {
-    const send = jest.fn().mockResolvedValue(reply('Hoje foi na fono e na TO; depois tomou a risperidona às oito.'));
+  it('returns the punctuated text, uses Nova Lite with prompt caching, and sends only the transcript', async () => {
+    const send = jest.fn().mockResolvedValue(
+      reply('Hoje foi na fono e na TO; depois tomou a risperidona às oito.'),
+    );
     const out = await polisherWith(send)(RAW);
     expect(out).toBe('Hoje foi na fono e na TO; depois tomou a risperidona às oito.');
     const input = send.mock.calls[0][0].input;
+    expect(input.modelId).toBe('us.amazon.nova-lite-v1:0');
+    expect(input.system).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ text: expect.stringContaining('estereotipia') }),
+        expect.objectContaining({ cachePoint: { type: 'default' } }),
+      ]),
+    );
     expect(JSON.stringify(input.messages)).toContain(RAW);
     expect(input.inferenceConfig.temperature).toBe(0);
   });
@@ -42,8 +51,12 @@ describe('transcript polish', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it('acceptPolished strips wrapping quotes and rejects empty replies', () => {
+  it('acceptPolished strips wrapping quotes/fences, tolerates short acronyms, and rejects empty replies', () => {
     expect(acceptPolished('oi tudo bem', '"Oi, tudo bem?"')).toBe('Oi, tudo bem?');
+    expect(acceptPolished('oi tudo bem', '```text\nOi, tudo bem?\n```')).toBe('Oi, tudo bem?');
+    expect(acceptPolished('t d a h', 'TDAH.')).toBe('TDAH.');
+    expect(acceptPolished('sim', 'Sim.')).toBe('Sim.');
+    expect(acceptPolished('teve crise e estereotipia', 'Teve crise e estereotipia.')).toBe('Teve crise e estereotipia.');
     expect(acceptPolished('oi tudo bem', '  ')).toBe('oi tudo bem');
   });
 });
