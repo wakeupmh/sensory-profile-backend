@@ -137,7 +137,11 @@ export class VoiceNoteService {
         return toVoiceNote(row);
       }
       if (polled.status === 'failed') {
-        return this.fail(row, polled.reason);
+        logger.warn('[VoiceNoteService] transcription job failed', { id: row.id, reason: polled.reason });
+        return this.fail(
+          row,
+          'Não conseguimos transformar a gravação em texto. Tente gravar novamente falando perto do microfone.',
+        );
       }
       if (polled.status === 'empty') {
         return this.fail(row, 'A gravação não produziu nenhum texto — o áudio pode estar mudo ou muito curto.');

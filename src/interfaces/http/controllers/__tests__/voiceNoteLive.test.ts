@@ -1,6 +1,7 @@
 import express, { NextFunction, Request, Response } from 'express';
 import request from 'supertest';
 import { VoiceNoteController, LiveDictation } from '../VoiceNoteController';
+import { createVoiceNoteSchema } from '../../validations/voiceNoteValidation';
 import { errorHandler } from '../../../../infrastructure/utils/errors/ErrorHandler';
 
 function build(live: LiveDictation | undefined, userId: string | null = 'user-1') {
@@ -44,5 +45,13 @@ describe('live dictation routes', () => {
     const app = build({ createSession: null, polish: async (t) => t });
     await request(app).post('/polish').send({ text: '   ' }).expect(400);
     await request(app).post('/polish').send({ text: 'a'.repeat(8001) }).expect(400);
+  });
+
+  test('createVoiceNoteSchema normalizes iOS Safari video/mp4 and codec suffixes', () => {
+    expect(createVoiceNoteSchema.parse({ mimeType: 'video/mp4' }).mimeType).toBe('audio/mp4');
+    expect(createVoiceNoteSchema.parse({ mimeType: 'audio/mp4;codecs=mp4a.40.2' }).mimeType).toBe('audio/mp4');
+    expect(createVoiceNoteSchema.parse({ mimeType: 'video/webm;codecs=opus' }).mimeType).toBe('audio/webm');
+    expect(createVoiceNoteSchema.parse({ mimeType: 'audio/x-m4a' }).mimeType).toBe('audio/x-m4a');
+    expect(() => createVoiceNoteSchema.parse({ mimeType: 'image/png' })).toThrow();
   });
 });

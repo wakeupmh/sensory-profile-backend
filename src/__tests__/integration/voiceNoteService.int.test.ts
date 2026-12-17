@@ -182,12 +182,12 @@ describe('VoiceNoteService', () => {
     expect(note.transcript).toBe('Dormiu mal, acordou três vezes.');
   });
 
-  test('a failed job discards the audio too', async () => {
+  test('a failed job discards the audio and stores friendly Portuguese copy without leaking AWS English', async () => {
     const row = baseRow({ status: 'transcribing', transcribe_job_name: 'job-1' });
     const deleteObject = jest.fn().mockResolvedValue(undefined);
-    const { pool } = makePool({ selectRow: row, updatedRow: baseRow({ status: 'failed' }) });
+    const { pool, calls } = makePool({ selectRow: row, updatedRow: baseRow({ status: 'failed' }) });
     const { storage, transcription } = makeCollaborators({
-      getJob: jest.fn().mockResolvedValue({ status: 'failed', failureReason: 'Unsupported media' }),
+      getJob: jest.fn().mockResolvedValue({ status: 'failed', failureReason: 'Unsupported media format' }),
       deleteObject,
     });
     const service = new VoiceNoteService(pool, storage, transcription);
@@ -198,6 +198,9 @@ describe('VoiceNoteService', () => {
     expect(note.status).toBe('failed');
     // Sem transcrição o áudio não serve para nada: regravar é questão de segundos.
     expect(deleteObject).toHaveBeenCalled();
+    const failCall = calls.find((c) => c.sql.includes("status = 'failed'"));
+    expect(failCall?.params?.[0]).toMatch(/gravar novamente/i);
+    expect(String(failCall?.params?.[0])).not.toContain('Unsupported media format');
   });
 
   test('a silent recording fails instead of returning empty text', async () => {
