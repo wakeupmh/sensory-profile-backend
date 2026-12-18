@@ -6,6 +6,7 @@ import {
   requestUploadSchema,
   updateDocumentSchema,
   listDocumentFiltersSchema,
+  analyzeDocumentSchema,
 } from '../validations/documentValidation';
 import { assertValidId, requireUserId } from './controllerUtils';
 import { jsonResponse } from '../utils/response';
@@ -51,6 +52,15 @@ export class DocumentController {
     logger.info(`[document.downloadUrl] userId=${userId} id=${req.params.id}`);
     const downloadUrl = await this.service.getDownloadUrl(req.params.id, userId);
     jsonResponse(res, { downloadUrl });
+  });
+
+  analyze = asyncHandler(async (req: Request, res: Response) => {
+    assertValidId(req.params.id);
+    const userId = requireUserId(req);
+    const parsed = analyzeDocumentSchema.parse(req.body ?? {});
+    logger.info(`[document.analyze] userId=${userId} id=${req.params.id} locale=${parsed.locale}`);
+    const result = await this.service.analyze(req.params.id, userId, parsed);
+    jsonResponse(res, result);
   });
 
   update = asyncHandler(async (req: Request, res: Response) => {

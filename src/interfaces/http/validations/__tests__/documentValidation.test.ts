@@ -17,6 +17,7 @@ import {
   requestUploadSchema,
   updateDocumentSchema,
   listDocumentFiltersSchema,
+  analyzeDocumentSchema,
 } from '../documentValidation';
 
 const VALID_CHILD_ID = '018f4e8a-1234-7abc-8def-0123456789ab';
@@ -213,5 +214,27 @@ describe('listDocumentFiltersSchema', () => {
   test('invalid resourceId is rejected', () => {
     const result = listDocumentFiltersSchema.safeParse({ resourceId: 'not-a-uuid' });
     expect(result.success).toBe(false);
+  });
+});
+
+describe('analyzeDocumentSchema', () => {
+  test('empty object defaults locale to pt-BR', () => {
+    const result = analyzeDocumentSchema.parse({});
+    expect(result).toEqual({ locale: 'pt-BR' });
+  });
+
+  test('accepts en-US locale and trimmed childName', () => {
+    const result = analyzeDocumentSchema.parse({ locale: 'en-US', childName: '  Lucas  ' });
+    expect(result).toEqual({ locale: 'en-US', childName: 'Lucas' });
+  });
+
+  test('rejects unsupported locale', () => {
+    const result = analyzeDocumentSchema.safeParse({ locale: 'es-ES' });
+    expect(result.success).toBe(false);
+  });
+
+  test('rejects empty or oversized childName', () => {
+    expect(analyzeDocumentSchema.safeParse({ childName: '   ' }).success).toBe(false);
+    expect(analyzeDocumentSchema.safeParse({ childName: 'a'.repeat(121) }).success).toBe(false);
   });
 });

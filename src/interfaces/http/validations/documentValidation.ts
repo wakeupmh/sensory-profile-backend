@@ -54,3 +54,8 @@ export const listDocumentFiltersSchema = z.object({
   resourceType: z.string().max(50).optional(),
   resourceId: z.string().uuid().optional(),
 });
+
+export const analyzeDocumentSchema = z.object({
+  locale: z.enum(['pt-BR', 'en-US']).default('pt-BR'),
+  childName: z.string().trim().min(1).max(120).optional(),
+});
