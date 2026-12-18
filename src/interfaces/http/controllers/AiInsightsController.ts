@@ -22,7 +22,12 @@ export class AiInsightsController {
     const userId = requireUserId(req);
     const parsed = generateAISummarySchema.parse(req.body);
     logger.info(`[aiInsights.generateAndSave] userId=${userId} childId=${parsed.childId}`);
-    const summary = await this.historyService.generateAndSave(userId, parsed.childId, parsed.periodDays);
+    const summary = await this.historyService.generateAndSave(
+      userId,
+      parsed.childId,
+      parsed.periodDays,
+      { forceRefresh: parsed.forceRefresh },
+    );
     jsonResponse(res, summary.toJSON(), 201, { message: 'Resumo gerado e salvo com sucesso' });
   });
 
@@ -51,7 +56,12 @@ export class AiInsightsController {
     const userId = requireUserId(req);
     const parsed = consultationBriefSchema.parse(req.body);
     logger.info(`[aiInsights.consultationBrief] userId=${userId} childId=${parsed.childId}`);
-    const brief = await this.aiService.generateConsultationBrief(userId, parsed.childId, parsed.periodDays);
+    const brief = await this.aiService.generateConsultationBrief(
+      userId,
+      parsed.childId,
+      parsed.periodDays,
+      { forceRefresh: parsed.forceRefresh },
+    );
     jsonResponse(res, { brief });
   });
 }

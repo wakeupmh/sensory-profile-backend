@@ -6,6 +6,7 @@ import { ConsolidatedReportService } from '../../../application/services/Consoli
 import { ReportShareService } from '../../../application/services/ReportShareService';
 import { AISummaryService } from '../../../application/services/AISummaryService';
 import { AiSummaryHistoryService } from '../../../application/services/AiSummaryHistoryService';
+import { AiResponseCache } from '../../../infrastructure/ai/AiResponseCache';
 import { ConsolidatedReportController } from '../controllers/ConsolidatedReportController';
 import { AiInsightsController } from '../controllers/AiInsightsController';
 import { perUserLimiter } from '../middleware/rateLimiters';
@@ -16,7 +17,7 @@ import { requireConsent } from '../middleware/consentMiddleware';
 const reportShareRepo = new PgReportShareRepository();
 const consolidatedService = new ConsolidatedReportService(pool);
 const shareService = new ReportShareService(reportShareRepo, consolidatedService, pool);
-const aiService = new AISummaryService(consolidatedService);
+const aiService = new AISummaryService(consolidatedService, undefined, new AiResponseCache(pool));
 const controller = new ConsolidatedReportController(consolidatedService, shareService, aiService, accessLogService);
 
 const aiSummaryRepo = new PgAiSummaryRepository();
@@ -26,6 +27,7 @@ const aiInsightsController = new AiInsightsController(aiHistoryService, aiServic
 const HOUR = 60 * 60 * 1000;
 
 const aiSummaryLimiter = perUserLimiter({
+  name: 'ai-summary',
   windowMs: HOUR,
   max: 5,
   message: 'Muitas solicitações. Tente novamente em uma hora.',
@@ -35,6 +37,7 @@ const aiSummaryLimiter = perUserLimiter({
 // summaries doesn't exhaust their ability to ask follow-up questions in the
 // same window. Higher max since Q&A is expected to be more conversational.
 const aiQuestionLimiter = perUserLimiter({
+  name: 'ai-question',
   windowMs: HOUR,
   max: 20,
   message: 'Muitas perguntas. Tente novamente em uma hora.',

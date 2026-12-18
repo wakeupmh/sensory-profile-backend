@@ -21,7 +21,12 @@ export class AiSummaryHistoryService {
     private readonly aiService: AISummaryService,
   ) {}
 
-  async generateAndSave(userId: string, childId: string, periodDays: number): Promise<AiSummary> {
+  async generateAndSave(
+    userId: string,
+    childId: string,
+    periodDays: number,
+    options?: { forceRefresh?: boolean },
+  ): Promise<AiSummary> {
     const ownerId = await resolveChildOwner(pool, childId, userId);
     const { actingUserId } = currentScope();
     const authorUserId = actingUserId && actingUserId !== ownerId ? actingUserId : undefined;
@@ -30,6 +35,7 @@ export class AiSummaryHistoryService {
       userId,
       childId,
       periodDays,
+      options,
     );
 
     return this.repo.save({

@@ -14,6 +14,7 @@ const documentService = new DocumentService(documentRepository, storageService, 
 const documentController = new DocumentController(documentService);
 
 const reportAnalyzeLimiter = perUserLimiter({
+  name: 'report-analyze',
   windowMs: 60 * 60 * 1000,
   max: 20,
   message: 'Muitas leituras de relatório. Tente novamente em uma hora.',

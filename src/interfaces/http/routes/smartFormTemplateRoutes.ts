@@ -11,6 +11,7 @@ import { requireConsent } from '../middleware/consentMiddleware';
 
 const HOUR = 60 * 60 * 1000;
 const smartFormParseLimiter = perUserLimiter({
+  name: 'smart-form-parse',
   windowMs: HOUR,
   max: 20,
   message: 'Muitas análises de formulário. Tente novamente em uma hora.',

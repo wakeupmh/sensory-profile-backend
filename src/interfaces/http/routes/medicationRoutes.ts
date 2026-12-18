@@ -18,6 +18,7 @@ const prescriptionController = new PrescriptionController(
   new PrescriptionReaderService(new PgDocumentRepository(), new S3StorageService(), pool),
 );
 const prescriptionReadLimiter = perUserLimiter({
+  name: 'prescription-read',
   windowMs: 60 * 60 * 1000,
   max: 20,
   message: 'Muitas leituras de receita. Tente novamente em uma hora.',

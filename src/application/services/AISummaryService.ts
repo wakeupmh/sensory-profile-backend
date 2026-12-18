@@ -6,6 +6,7 @@ import {
   extractJsonObjectSlice,
   getSharedBedrockClient,
 } from '../../infrastructure/ai/bedrockConverse';
+import { AiResponseCache, hashAiContext } from '../../infrastructure/ai/AiResponseCache';
 import logger from '../../infrastructure/utils/logger';
 import { formatAppDate } from '../../infrastructure/utils/date';
 
@@ -52,12 +53,17 @@ export function parseConsultationBrief(raw: string): ConsultationBrief {
   }
 }
 
+export interface AiGenerationOptions {
+  forceRefresh?: boolean;
+}
+
 export class AISummaryService {
   private readonly injectedClient: BedrockRuntimeClient | null;
 
   constructor(
     private readonly consolidatedService: ConsolidatedReportService,
     bedrockClient?: BedrockRuntimeClient,
+    private readonly cache: AiResponseCache | null = null,
   ) {
     this.injectedClient = bedrockClient ?? null;
   }
@@ -149,8 +155,13 @@ ${summary.development.milestoneStats.regressed > 0 ? `- Em regressão: ${summary
 PLANOS EDUCACIONAIS: ${plansLine}`;
   }
 
-  async generateSummary(userId: string, childId: string, periodDays: number = 90): Promise<string> {
-    return (await this.generateSummaryWithMeta(userId, childId, periodDays)).content;
+  async generateSummary(
+    userId: string,
+    childId: string,
+    periodDays: number = 90,
+    options?: AiGenerationOptions,
+  ): Promise<string> {
+    return (await this.generateSummaryWithMeta(userId, childId, periodDays, options)).content;
   }
 
   /**
@@ -164,23 +175,50 @@ PLANOS EDUCACIONAIS: ${plansLine}`;
     userId: string,
     childId: string,
     periodDays: number = 90,
-  ): Promise<{ content: string; periodFrom: Date; periodTo: Date }> {
+    options?: AiGenerationOptions,
+  ): Promise<{ content: string; periodFrom: Date; periodTo: Date; cached?: boolean }> {
     const summary = await this.consolidatedService.getSummary(userId, childId, periodDays);
+    const dataContext = this.buildDataContext(summary);
+    const contextHash = this.cache ? hashAiContext(this.getModelId(), dataContext) : '';
+
+    if (this.cache && !options?.forceRefresh) {
+      const cached = await this.cache.get<{ content: string }>(
+        childId,
+        'summary',
+        periodDays,
+        contextHash,
+      );
+      if (cached && typeof cached.content === 'string') {
+        logger.info(`[ai-cache] hit kind=summary childId=${childId} periodDays=${periodDays}`);
+        return {
+          content: cached.content,
+          periodFrom: new Date(summary.period.from),
+          periodTo: new Date(summary.period.to),
+          cached: true,
+        };
+      }
+    }
 
     const content = await this.ask(
       'summary',
       RECORD_SYSTEM_PROMPT,
       {
-        cachedContext: this.buildDataContext(summary),
+        cachedContext: dataContext,
         content: `TAREFA: Gere um resumo do período (200-300 palavras) para compartilhar com a equipe terapêutica. Destaque progressos observados, pontos que merecem atenção da equipe e a consistência do acompanhamento terapêutico. Tom objetivo, clínico mas acessível.`,
       },
       1024,
       0.3,
     );
+
+    if (this.cache) {
+      await this.cache.set(childId, 'summary', periodDays, contextHash, { content });
+    }
+
     return {
       content,
       periodFrom: new Date(summary.period.from),
       periodTo: new Date(summary.period.to),
+      cached: false,
     };
   }
 
@@ -218,14 +256,30 @@ PERGUNTA: ${this.stripNewlines(question)}`,
     userId: string,
     childId: string,
     periodDays: number = 90,
+    options?: AiGenerationOptions,
   ): Promise<ConsultationBrief> {
     const summary = await this.consolidatedService.getSummary(userId, childId, periodDays);
+    const dataContext = this.buildDataContext(summary);
+    const contextHash = this.cache ? hashAiContext(this.getModelId(), dataContext) : '';
+
+    if (this.cache && !options?.forceRefresh) {
+      const cached = await this.cache.get<ConsultationBrief>(
+        childId,
+        'consultation_brief',
+        periodDays,
+        contextHash,
+      );
+      if (cached && typeof cached.whatChanged === 'string') {
+        logger.info(`[ai-cache] hit kind=consultation_brief childId=${childId} periodDays=${periodDays}`);
+        return cached;
+      }
+    }
 
     const raw = await this.ask(
       'consultation-brief',
       RECORD_SYSTEM_PROMPT,
       {
-        cachedContext: this.buildDataContext(summary),
+        cachedContext: dataContext,
         content: `TAREFA: Prepare uma pauta de consulta objetiva para quem cuida levar impressa ou ler na consulta médica.
 
 Responda SOMENTE com um objeto JSON válido, sem cercas de código e sem texto antes ou depois, neste formato:
@@ -240,7 +294,11 @@ Se não houver dados suficientes para um campo de texto, escreva "Sem informaç�
       1000,
       0.3,
     );
-    return parseConsultationBrief(raw);
+    const brief = parseConsultationBrief(raw);
+    if (this.cache) {
+      await this.cache.set(childId, 'consultation_brief', periodDays, contextHash, brief);
+    }
+    return brief;
   }
 
   /**
