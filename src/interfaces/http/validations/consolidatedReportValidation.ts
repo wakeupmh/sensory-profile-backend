@@ -18,6 +18,7 @@ export const listSharesQuerySchema = z.object({
 export const generateAISummarySchema = z.object({
   childId: z.string().uuid(),
   periodDays: z.number().int().min(7).max(365).default(90),
+  forceRefresh: z.boolean().optional(),
 });
 
 export const listAiSummariesQuerySchema = z.object({
@@ -38,4 +39,5 @@ export const askAiQuestionSchema = z.object({
 export const consultationBriefSchema = z.object({
   childId: z.string().uuid(),
   periodDays: z.number().int().min(7).max(365).default(60),
+  forceRefresh: z.boolean().optional(),
 });

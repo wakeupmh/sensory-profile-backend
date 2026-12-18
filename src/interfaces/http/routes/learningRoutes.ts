@@ -11,6 +11,7 @@ const controller = new LearningController(learningService);
 
 const HOUR = 60 * 60 * 1000;
 const extractLearningsLimiter = perUserLimiter({
+  name: 'extract-learnings',
   windowMs: HOUR,
   max: 10,
   message: 'Muitas solicitações de extração de aprendizados. Tente novamente em uma hora.',

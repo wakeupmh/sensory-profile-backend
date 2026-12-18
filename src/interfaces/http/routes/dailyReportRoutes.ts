@@ -20,6 +20,7 @@ const dailyReportService = new DailyReportService(
 const controller = new DailyReportController(dailyReportService);
 
 const aiDailyReportLimiter = perUserLimiter({
+  name: 'ai-daily-report',
   windowMs: 60 * 60 * 1000,
   max: 30,
   message: 'Muitas análises de IA. Tente novamente em uma hora.',

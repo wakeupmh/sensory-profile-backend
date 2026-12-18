@@ -82,7 +82,13 @@ export class ConsolidatedReportController {
     const userId = requireUserId(req);
     const parsed = generateAISummarySchema.parse(req.body);
     logger.info(`[consolidatedReport.generateAISummary] userId=${userId} childId=${parsed.childId}`);
-    const summaryText = await this.aiService.generateSummary(userId, parsed.childId, parsed.periodDays);
-    jsonResponse(res, { summary: summaryText });
+    const result = await this.aiService.generateSummaryWithMeta(
+      userId,
+      parsed.childId,
+      parsed.periodDays,
+      { forceRefresh: parsed.forceRefresh },
+    );
+    res.setHeader('X-AI-Cache', result.cached ? 'HIT' : 'MISS');
+    jsonResponse(res, { summary: result.content });
   });
 }

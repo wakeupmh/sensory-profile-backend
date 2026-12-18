@@ -28,6 +28,11 @@ const INTENTIONALLY_EXCLUDED = new Set([
   // Fila interna de arquivos que o S3 recusou apagar numa eliminação: a conta
   // já não existe quando a chave chega aqui, e não há dado do titular nela.
   'pending_storage_deletions',
+  // Cache efêmero de resumos/pautas de IA derivados do relatório consolidado
+  // (que já é exportado; o histórico persistido fica em `ai_summaries`).
+  'ai_response_cache',
+  // Contadores operacionais de rate limit com chave SHA-256; sem dado do titular.
+  'rate_limit_buckets',
 ]);
 
 function extractTablesFromMigrations(): string[] {

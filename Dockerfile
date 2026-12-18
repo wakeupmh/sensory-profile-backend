@@ -37,6 +37,7 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
 
 EXPOSE 3000
 
-# Migrations run before the server on every start; an advisory lock keeps
-# concurrent instances from racing. exec hands PID 1 to node for signals.
-CMD ["sh", "-c", "node dist/migrate.js && exec node dist/index.js"]
+# Migrations run in-process inside dist/index.js before listen (unless
+# RUN_MIGRATIONS_ON_START=false), eliminating a separate node boot and second
+# DB TLS handshake on every Lambda cold start. Direct exec keeps node as PID 1.
+CMD ["node", "dist/index.js"]

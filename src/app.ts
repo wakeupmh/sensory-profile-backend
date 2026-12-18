@@ -77,7 +77,7 @@ export function createApp(dbPool: Pool = pool): express.Express {
         : ['http://localhost:5173'],
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-ID', 'X-Delegate-Child-Id'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-ID', 'X-Delegate-Child-Id', 'Idempotency-Key'],
     // A cota de IA e a contagem regressiva do 429 vêm destes cabeçalhos.
     exposedHeaders: ['RateLimit-Limit', 'RateLimit-Remaining', 'RateLimit-Reset', 'Retry-After'],
   }));

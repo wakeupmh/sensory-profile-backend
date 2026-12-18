@@ -1,5 +1,8 @@
 import rateLimit from 'express-rate-limit';
 import { Request } from 'express';
+import type { Pool } from 'pg';
+import pool from '../../../infrastructure/database/connection';
+import { PgRateLimitStore } from '../../../infrastructure/rateLimit/PgRateLimitStore';
 
 /**
  * Ambientes em que é aceitável afrouxar as proteções. Explícito de propósito:
@@ -12,15 +15,36 @@ export function isRelaxedEnvironment(): boolean {
   return process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test';
 }
 
+export interface PerUserLimiterOptions {
+  windowMs: number;
+  max: number;
+  message: string;
+  /**
+   * When set, backs the limiter with `PgRateLimitStore` in non-relaxed
+   * environments (or against the explicitly injected `pool`) so quotas persist
+   * across Lambda cold starts and container scale-out.
+   */
+  name?: string;
+  pool?: Pick<Pool, 'query'> | null;
+}
+
 /**
  * Limitador por usuário autenticado (caindo para o IP), que é o recorte certo
  * para operações caras: o limite global por IP não protege de um único usuário
  * legítimo, e num NAT corporativo pune vários usuários por causa de um.
  *
- * Em memória, portanto por instância — com N dynos o limite efetivo é N × max.
- * É o mesmo compromisso que os limitadores de IA já assumem.
+ * Limitadores com `name` usam o store fixo em Postgres (`rate_limit_buckets`)
+ * fora de `development`/`test` (com fallback em memória em caso de falha
+ * transitória), mantendo cotas consistentes entre cold starts e instâncias
+ * concorrentes da Lambda.
  */
-export function perUserLimiter(options: { windowMs: number; max: number; message: string }) {
+export function perUserLimiter(options: PerUserLimiterOptions) {
+  const storePool = options.pool !== undefined
+    ? options.pool
+    : options.name && !isRelaxedEnvironment()
+      ? pool
+      : null;
+
   return rateLimit({
     windowMs: options.windowMs,
     max: options.max,
@@ -28,6 +52,7 @@ export function perUserLimiter(options: { windowMs: number; max: number; message
     legacyHeaders: false,
     keyGenerator: (req: Request) => req.userId ?? req.ip ?? 'unknown',
     skip: () => isRelaxedEnvironment(),
+    ...(options.name && storePool ? { store: new PgRateLimitStore(options.name, storePool) } : {}),
     message: {
       success: false,
       error: {
@@ -48,18 +73,21 @@ const HOUR = 60 * 60 * 1000;
  */
 /** Live dictation: one per field filled by voice, so roomier than a full transcription. */
 export const liveTranscriptionLimiter = perUserLimiter({
+  name: 'live-transcription',
   windowMs: HOUR,
   max: 90,
   message: 'Muitos ditados seguidos. Tente novamente em uma hora.',
 });
 
 export const transcriptPolishLimiter = perUserLimiter({
+  name: 'transcript-polish',
   windowMs: HOUR,
   max: 90,
   message: 'Muitos ditados seguidos. Tente novamente em uma hora.',
 });
 
 export const transcriptionLimiter = perUserLimiter({
+  name: 'transcription',
   windowMs: HOUR,
   max: 30,
   message: 'Muitas transcrições. Tente novamente em uma hora.',

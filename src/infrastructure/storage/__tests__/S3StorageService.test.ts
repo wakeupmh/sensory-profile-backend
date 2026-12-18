@@ -52,6 +52,18 @@ describe('S3StorageService', () => {
     process.env = env;
   });
 
+  describe('shared client caching', () => {
+    test('reuses a single S3Client per region across instances', () => {
+      process.env.AWS_REGION = 'sa-east-1';
+      const first = new S3StorageService();
+      const second = new S3StorageService();
+      const getClient = (s: S3StorageService) =>
+        (s as unknown as { getClient: () => S3Client }).getClient();
+
+      expect(getClient(first)).toBe(getClient(second));
+    });
+  });
+
   describe('getUploadUrl', () => {
     // The presigner needs a real client config (region, credentials), so these
     // use an S3Client with fake static credentials instead of the send stub.

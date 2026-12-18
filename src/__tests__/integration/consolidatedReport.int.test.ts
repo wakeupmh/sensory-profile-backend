@@ -76,64 +76,42 @@ function makeShareRepo(overrides: Partial<ReportShareRepository> = {}): ReportSh
 // Mock pool factory
 // ---------------------------------------------------------------------------
 
+function makeSummaryRow(overrides: Record<string, unknown> = {}) {
+  return {
+    recent_assessments: [],
+    assessment_count: 0,
+    log_counts: [
+      { log_type: 'mood', cnt: 3 },
+      { log_type: 'abc', cnt: 2 },
+    ],
+    recent_sessions: [],
+    therapy_counts: [],
+    active_therapists: [],
+    active_medications: [],
+    comorbidities: [],
+    recent_appointments: [],
+    milestone_counts: [
+      { status: 'achieved', cnt: 5 },
+      { status: 'in_progress', cnt: 2 },
+    ],
+    recent_communication_logs: [],
+    education_plans: [],
+    recent_school_comms: [],
+    ...overrides,
+  };
+}
+
 function makePool(childRows: Record<string, unknown>[] = [{ id: CHILD_ID, name: 'Ana' }]): Pool {
-  const emptyResult = makeQueryResult([]);
   const mockQuery = jest.fn().mockImplementation((sql: string) => {
     // Child ownership check
     if (sql.includes('FROM children WHERE')) {
       return Promise.resolve(makeQueryResult(childRows));
     }
-    // daily_logs GROUP BY
-    if (sql.includes('FROM daily_logs')) {
-      return Promise.resolve(makeQueryResult([
-        { log_type: 'mood', cnt: '3' },
-        { log_type: 'abc', cnt: '2' },
-      ]));
+    // Single-round-trip CTE summary query
+    if (sql.includes('WITH assessments_all AS MATERIALIZED')) {
+      return Promise.resolve(makeQueryResult([makeSummaryRow()]));
     }
-    // therapy_sessions
-    if (sql.includes('FROM therapy_sessions')) {
-      return Promise.resolve(emptyResult);
-    }
-    // therapists
-    if (sql.includes('FROM therapists')) {
-      return Promise.resolve(emptyResult);
-    }
-    // medications
-    if (sql.includes('FROM medications')) {
-      return Promise.resolve(emptyResult);
-    }
-    // comorbidities
-    if (sql.includes('FROM comorbidities')) {
-      return Promise.resolve(emptyResult);
-    }
-    // medical_appointments
-    if (sql.includes('FROM medical_appointments')) {
-      return Promise.resolve(emptyResult);
-    }
-    // developmental_milestones
-    if (sql.includes('FROM developmental_milestones')) {
-      return Promise.resolve(makeQueryResult([
-        { status: 'achieved', cnt: '5' },
-        { status: 'in_progress', cnt: '2' },
-      ]));
-    }
-    // communication_logs
-    if (sql.includes('FROM communication_logs')) {
-      return Promise.resolve(emptyResult);
-    }
-    // education_plans
-    if (sql.includes('FROM education_plans')) {
-      return Promise.resolve(emptyResult);
-    }
-    // school_communications
-    if (sql.includes('FROM school_communications')) {
-      return Promise.resolve(emptyResult);
-    }
-    // sensory_assessments
-    if (sql.includes('FROM sensory_assessments')) {
-      return Promise.resolve(emptyResult);
-    }
-    return Promise.resolve(emptyResult);
+    return Promise.resolve(makeQueryResult([]));
   });
 
   return { query: mockQuery } as unknown as Pool;
@@ -174,26 +152,78 @@ describe('ConsolidatedReportService', () => {
     expect(result.logs.totalCount).toBe(5);
   });
 
-  test('getSummary bounds concurrent DB queries to at most 5 in flight', async () => {
+  test('getSummary executes in 2 sequential DB round-trips (ownership check + single CTE query)', async () => {
     let inFlight = 0;
     let peak = 0;
+    const mockQuery = jest.fn().mockImplementation(async (sql: string) => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await new Promise((r) => setImmediate(r));
+      inFlight -= 1;
+      if (sql.includes('FROM children WHERE')) {
+        return makeQueryResult([{ id: CHILD_ID, name: 'Ana' }]);
+      }
+      return makeQueryResult([makeSummaryRow()]);
+    });
+    const pool = { query: mockQuery } as unknown as Pool;
+
+    const result = await new ConsolidatedReportService(pool).getSummary(USER_ID, CHILD_ID, 90);
+
+    expect(mockQuery).toHaveBeenCalledTimes(2);
+    expect(peak).toBe(1);
+    expect(result.development.milestoneStats).toEqual({
+      achieved: 5,
+      inProgress: 2,
+      notYet: 0,
+      regressed: 0,
+    });
+  });
+
+  test('getSummary maps nested JSON timestamps, counts, and raw-score fallback', async () => {
     const pool = {
-      query: jest.fn().mockImplementation(async (sql: string) => {
-        inFlight += 1;
-        peak = Math.max(peak, inFlight);
-        await new Promise((r) => setImmediate(r));
-        inFlight -= 1;
+      query: jest.fn().mockImplementation((sql: string) => {
         if (sql.includes('FROM children WHERE')) {
-          return makeQueryResult([{ id: CHILD_ID, name: 'Ana' }]);
+          return Promise.resolve(makeQueryResult([{ id: CHILD_ID, name: 'Ana' }]));
         }
-        return makeQueryResult([]);
+        return Promise.resolve(makeQueryResult([
+          makeSummaryRow({
+            recent_assessments: [{
+              id: 'a1',
+              instrument_id: 'sp2',
+              completed_at: '2026-12-01T12:00:00+00:00',
+              scores_json: null,
+              auditory_processing_raw_score: 12,
+              visual_processing_raw_score: 8,
+              tactile_processing_raw_score: 10,
+              movement_processing_raw_score: 6,
+              body_position_processing_raw_score: 5,
+              oral_sensitivity_processing_raw_score: 4,
+              behavioral_responses_raw_score: 7,
+              social_emotional_responses_raw_score: 9,
+              attention_responses_raw_score: 11,
+            }],
+            assessment_count: 3,
+            recent_sessions: [{
+              id: 's1',
+              therapy_type: 'ot',
+              occurred_at: '2026-12-02T15:30:00+00:00',
+              duration_minutes: 50,
+              therapist_name: 'Dra. Lia',
+            }],
+            therapy_counts: [{ therapy_type: 'ot', cnt: 4 }],
+            active_therapists: [{ id: 't1', name: 'Dra. Lia', specialty: 'TO' }],
+          }),
+        ]));
       }),
     } as unknown as Pool;
 
-    await new ConsolidatedReportService(pool).getSummary(USER_ID, CHILD_ID, 90);
-
-    expect(peak).toBeLessThanOrEqual(5);
-    expect(peak).toBeGreaterThan(0);
+    const result = await new ConsolidatedReportService(pool).getSummary(USER_ID, CHILD_ID, 90);
+    expect(result.assessments.count).toBe(3);
+    expect(result.assessments.recent[0].completedAt).toBe('2026-12-01T12:00:00.000Z');
+    expect(result.assessments.recent[0].scoresJson).toMatchObject({ auditivo: 12, atencao: 11 });
+    expect(result.therapy.sessionCount).toBe(4);
+    expect(result.therapy.recentSessions[0].occurredAt).toBe('2026-12-02T15:30:00.000Z');
+    expect(result.therapy.activeTherapists).toEqual([{ id: 't1', name: 'Dra. Lia', specialty: 'TO' }]);
   });
 
   test('getSummary respects careTeamChildIds when not under delegation', async () => {

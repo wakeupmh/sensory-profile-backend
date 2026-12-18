@@ -4,6 +4,7 @@ import { setupGracefulShutdown } from './infrastructure/utils/errors/ErrorHandle
 import logger from './infrastructure/utils/logger';
 import pool from './infrastructure/database/connection';
 import { initSentry } from './infrastructure/observability/sentry';
+import { runMigrations } from './migrate';
 
 dotenv.config();
 initSentry();
@@ -25,39 +26,53 @@ validateEnv();
 const app = createApp();
 const PORT = process.env.PORT || 3000;
 
+async function start() {
+  // Run migrations in-process instead of spawning a separate node dist/migrate.js
+  // process in Dockerfile CMD — avoids a second Node boot and second TLS/DB
+  // session-pooler handshake on every Lambda cold start.
+  // Ops/CI pipelines that run migrations externally can set RUN_MIGRATIONS_ON_START=false.
+  if (process.env.RUN_MIGRATIONS_ON_START !== 'false') {
+    await runMigrations(pool);
+  }
 
-// Start server
-const server = app.listen(PORT, () => {
-  logger.info(`🚀 Server started successfully`, {
-    port: PORT,
-    environment: process.env.NODE_ENV || 'development',
-    nodeVersion: process.version,
-    uptime: process.uptime(),
+  // Start server
+  const server = app.listen(PORT, () => {
+    logger.info(`🚀 Server started successfully`, {
+      port: PORT,
+      environment: process.env.NODE_ENV || 'development',
+      nodeVersion: process.version,
+      uptime: process.uptime(),
+    });
   });
-});
 
-setupGracefulShutdown(server, () => pool.end());
+  setupGracefulShutdown(server, () => pool.end());
 
-// Handle server startup errors
-server.on('error', (error: NodeJS.ErrnoException) => {
-  if (error.syscall !== 'listen') {
-    throw error;
-  }
-
-  const bind = typeof PORT === 'string' ? 'Pipe ' + PORT : 'Port ' + PORT;
-
-  switch (error.code) {
-    case 'EACCES':
-      logger.error(`${bind} requires elevated privileges`);
-      process.exit(1);
-      break;
-    case 'EADDRINUSE':
-      logger.error(`${bind} is already in use`);
-      process.exit(1);
-      break;
-    default:
+  // Handle server startup errors
+  server.on('error', (error: NodeJS.ErrnoException) => {
+    if (error.syscall !== 'listen') {
       throw error;
-  }
+    }
+
+    const bind = typeof PORT === 'string' ? 'Pipe ' + PORT : 'Port ' + PORT;
+
+    switch (error.code) {
+      case 'EACCES':
+        logger.error(`${bind} requires elevated privileges`);
+        process.exit(1);
+        break;
+      case 'EADDRINUSE':
+        logger.error(`${bind} is already in use`);
+        process.exit(1);
+        break;
+      default:
+        throw error;
+    }
+  });
+}
+
+start().catch((error) => {
+  console.error('Server startup failed:', error);
+  process.exit(1);
 });
 
 export { createApp };
