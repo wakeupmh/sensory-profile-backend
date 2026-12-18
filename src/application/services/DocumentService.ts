@@ -1,3 +1,4 @@
+import type { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime';
 import { Pool } from 'pg';
 import { v7 as uuidv7 } from 'uuid';
 import { Document } from '../../domain/entities/Document';
@@ -10,6 +11,13 @@ import {
 import { S3StorageService } from '../../infrastructure/storage/S3StorageService';
 import { BaseDomainService } from './BaseDomainService';
 import { assertChildOwned } from './childAccess';
+import {
+  MAX_REPORT_BYTES,
+  analyzeReportDocument,
+  assertSupportedReportFile,
+  type AnalyzeReportOptions,
+  type ReportAnalysisResult,
+} from './reportAnalyzer';
 
 export interface RequestUploadPayload {
   childId: string;
@@ -39,6 +47,7 @@ export class DocumentService extends BaseDomainService<
     repo: DocumentRepository,
     private readonly storage: S3StorageService,
     private readonly pool: Pool,
+    private readonly bedrockClient?: BedrockRuntimeClient,
   ) {
     super(repo, 'Documento não encontrado');
   }
@@ -80,6 +89,28 @@ export class DocumentService extends BaseDomainService<
   async getDownloadUrl(id: string, userId: string): Promise<string> {
     const document = await this.getById(id, userId);
     return this.storage.getDownloadUrl(document.getStorageKey());
+  }
+
+  async analyze(
+    id: string,
+    userId: string,
+    options?: AnalyzeReportOptions,
+  ): Promise<ReportAnalysisResult> {
+    const document = await this.getById(id, userId);
+    const meta = document.toJSON();
+    const normalizedMime = assertSupportedReportFile(meta.mimeType, document.getSizeBytes());
+    const buffer = await this.storage.getObjectBufferCapped(
+      document.getStorageKey(),
+      MAX_REPORT_BYTES,
+    );
+    return analyzeReportDocument({
+      buffer,
+      mimeType: normalizedMime,
+      documentTitle: meta.title,
+      locale: options?.locale,
+      childName: options?.childName,
+      bedrockClient: this.bedrockClient,
+    });
   }
 
   async remove(id: string, userId: string): Promise<void> {
