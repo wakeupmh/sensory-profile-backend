@@ -70,168 +70,206 @@ export class ConsolidatedReportService {
         ? `(${userCol} = $1 OR ${childCol} = ANY($${nextParam}::uuid[]))`
         : `${userCol} = $1`;
 
-    const baseParams = grantedChildIds ? [userId, childId, grantedChildIds] : [userId, childId];
-    const periodParams = grantedChildIds ? [userId, childId, fromIso, grantedChildIds] : [userId, childId, fromIso];
+    const summaryParams = grantedChildIds ? [userId, childId, fromIso, grantedChildIds] : [userId, childId, fromIso];
 
-    // Batch 1 (5 queries) — bounded concurrency to avoid exhausting the DB pool
-    const [
-      assessmentRows,
-      assessmentCountResult,
-      logRows,
-      sessionRows,
-      therapyAggRows,
-    ] = await Promise.all([
-      // assessments
-      this.pool.query(`
-        SELECT id, instrument_id, assessment_date AS completed_at, scores_json,
-               auditory_processing_raw_score, visual_processing_raw_score,
-               tactile_processing_raw_score, movement_processing_raw_score,
-               body_position_processing_raw_score, oral_sensitivity_processing_raw_score,
-               behavioral_responses_raw_score, social_emotional_responses_raw_score,
-               attention_responses_raw_score
-        FROM sensory_assessments
-        WHERE ${scopeClause('user_id', 'child_id', 3)} AND child_id = $2
-        ORDER BY assessment_date DESC NULLS LAST
-        LIMIT 5
-      `, baseParams),
+    // Single round-trip CTE query instead of 13 queries across 3 Promise.all
+    // batches (7 pool waves under Lambda's DB_POOL_MAX=2 session pooler).
+    // Reuses materialized CTEs for sensory_assessments and therapy_sessions so
+    // each table is scanned at most once.
+    const summaryResult = await this.pool.query(
+      `WITH assessments_all AS MATERIALIZED (
+         SELECT id, instrument_id, assessment_date AS completed_at, scores_json,
+                auditory_processing_raw_score, visual_processing_raw_score,
+                tactile_processing_raw_score, movement_processing_raw_score,
+                body_position_processing_raw_score, oral_sensitivity_processing_raw_score,
+                behavioral_responses_raw_score, social_emotional_responses_raw_score,
+                attention_responses_raw_score
+         FROM sensory_assessments
+         WHERE ${scopeClause('user_id', 'child_id', 4)} AND child_id = $2
+       ),
+       sessions_in_period AS MATERIALIZED (
+         SELECT id, child_id, therapist_id, therapy_type, occurred_at, duration_minutes
+         FROM therapy_sessions
+         WHERE ${scopeClause('user_id', 'child_id', 4)} AND child_id = $2 AND occurred_at >= $3
+       ),
+       logs_agg AS (
+         SELECT log_type, COUNT(*)::int AS cnt
+         FROM daily_logs
+         WHERE ${scopeClause('user_id', 'child_id', 4)} AND child_id = $2 AND occurred_at >= $3
+         GROUP BY log_type
+       ),
+       therapy_agg AS (
+         SELECT therapy_type, COUNT(*)::int AS cnt
+         FROM sessions_in_period
+         GROUP BY therapy_type
+       ),
+       milestone_agg AS (
+         SELECT status, COUNT(*)::int AS cnt
+         FROM developmental_milestones
+         WHERE ${scopeClause('user_id', 'child_id', 4)} AND child_id = $2
+         GROUP BY status
+       )
+       SELECT
+         COALESCE(
+           (SELECT json_agg(r ORDER BY r.completed_at DESC NULLS LAST)
+            FROM (
+              SELECT id, instrument_id, completed_at, scores_json,
+                     auditory_processing_raw_score, visual_processing_raw_score,
+                     tactile_processing_raw_score, movement_processing_raw_score,
+                     body_position_processing_raw_score, oral_sensitivity_processing_raw_score,
+                     behavioral_responses_raw_score, social_emotional_responses_raw_score,
+                     attention_responses_raw_score
+              FROM assessments_all
+              ORDER BY completed_at DESC NULLS LAST
+              LIMIT 5
+            ) r),
+           '[]'::json
+         ) AS recent_assessments,
+         (SELECT COUNT(*)::int FROM assessments_all) AS assessment_count,
+         COALESCE((SELECT json_agg(json_build_object('log_type', log_type, 'cnt', cnt)) FROM logs_agg), '[]'::json) AS log_counts,
+         COALESCE(
+           (SELECT json_agg(json_build_object(
+              'id', ts.id,
+              'therapy_type', ts.therapy_type,
+              'occurred_at', ts.occurred_at,
+              'duration_minutes', ts.duration_minutes,
+              'therapist_name', t.name
+            ) ORDER BY ts.occurred_at DESC)
+            FROM (
+              SELECT id, therapist_id, therapy_type, occurred_at, duration_minutes
+              FROM sessions_in_period
+              ORDER BY occurred_at DESC
+              LIMIT 10
+            ) ts
+            LEFT JOIN therapists t ON ts.therapist_id = t.id),
+           '[]'::json
+         ) AS recent_sessions,
+         COALESCE((SELECT json_agg(json_build_object('therapy_type', therapy_type, 'cnt', cnt)) FROM therapy_agg), '[]'::json) AS therapy_counts,
+         COALESCE(
+           (SELECT json_agg(DISTINCT jsonb_build_object('id', t.id, 'name', t.name, 'specialty', t.specialty))
+            FROM therapists t
+            JOIN sessions_in_period ts ON ts.therapist_id = t.id
+            WHERE ${scopeClause('t.user_id', 'ts.child_id', 4)}),
+           '[]'::json
+         ) AS active_therapists,
+         COALESCE(
+           (SELECT json_agg(json_build_object(
+              'id', m.id,
+              'name', m.name,
+              'dosage', m.dosage,
+              'frequency', m.frequency,
+              'start_date', m.start_date
+            ) ORDER BY m.created_at DESC)
+            FROM medications m
+            WHERE ${scopeClause('m.user_id', 'm.child_id', 4)} AND m.child_id = $2 AND m.active = true),
+           '[]'::json
+         ) AS active_medications,
+         COALESCE(
+           (SELECT json_agg(json_build_object(
+              'id', c.id,
+              'condition_name', c.condition_name,
+              'icd_code', c.icd_code
+            ) ORDER BY c.diagnosis_date DESC NULLS LAST)
+            FROM comorbidities c
+            WHERE ${scopeClause('c.user_id', 'c.child_id', 4)} AND c.child_id = $2),
+           '[]'::json
+         ) AS comorbidities,
+         COALESCE(
+           (SELECT json_agg(json_build_object(
+              'id', a.id,
+              'specialty', a.specialty,
+              'occurred_at', a.occurred_at,
+              'follow_up_date', a.follow_up_date
+            ) ORDER BY a.occurred_at DESC)
+            FROM (
+              SELECT id, specialty, occurred_at, follow_up_date
+              FROM medical_appointments
+              WHERE ${scopeClause('user_id', 'child_id', 4)} AND child_id = $2 AND occurred_at >= $3
+              ORDER BY occurred_at DESC
+              LIMIT 5
+            ) a),
+           '[]'::json
+         ) AS recent_appointments,
+         COALESCE((SELECT json_agg(json_build_object('status', status, 'cnt', cnt)) FROM milestone_agg), '[]'::json) AS milestone_counts,
+         COALESCE(
+           (SELECT json_agg(json_build_object(
+              'id', cl.id,
+              'entry_type', cl.entry_type,
+              'occurred_at', cl.occurred_at,
+              'words_count', cl.words_count,
+              'description', cl.description
+            ) ORDER BY cl.occurred_at DESC)
+            FROM (
+              SELECT id, entry_type, occurred_at, words_count, description
+              FROM communication_logs
+              WHERE ${scopeClause('user_id', 'child_id', 4)} AND child_id = $2 AND occurred_at >= $3
+              ORDER BY occurred_at DESC
+              LIMIT 5
+            ) cl),
+           '[]'::json
+         ) AS recent_communication_logs,
+         COALESCE(
+           (SELECT json_agg(json_build_object(
+              'id', ep.id,
+              'school_name', ep.school_name,
+              'plan_type', ep.plan_type,
+              'academic_year', ep.academic_year,
+              'start_date', ep.start_date
+            ) ORDER BY ep.start_date DESC)
+            FROM (
+              SELECT id, school_name, plan_type, academic_year, start_date
+              FROM education_plans
+              WHERE ${scopeClause('user_id', 'child_id', 4)} AND child_id = $2
+              ORDER BY start_date DESC
+              LIMIT 5
+            ) ep),
+           '[]'::json
+         ) AS education_plans,
+         COALESCE(
+           (SELECT json_agg(json_build_object(
+              'id', sc.id,
+              'comm_type', sc.comm_type,
+              'subject', sc.subject,
+              'occurred_at', sc.occurred_at
+            ) ORDER BY sc.occurred_at DESC)
+            FROM (
+              SELECT id, comm_type, subject, occurred_at
+              FROM school_communications
+              WHERE ${scopeClause('user_id', 'child_id', 4)} AND child_id = $2 AND occurred_at >= $3
+              ORDER BY occurred_at DESC
+              LIMIT 5
+            ) sc),
+           '[]'::json
+         ) AS recent_school_comms`,
+      summaryParams,
+    );
 
-      // assessment true count
-      this.pool.query(`
-        SELECT COUNT(*)::int AS cnt FROM sensory_assessments
-        WHERE ${scopeClause('user_id', 'child_id', 3)} AND child_id = $2
-      `, baseParams),
-
-      // daily_logs
-      this.pool.query(`
-        SELECT log_type, COUNT(*) as cnt
-        FROM daily_logs
-        WHERE ${scopeClause('user_id', 'child_id', 4)} AND child_id = $2 AND occurred_at >= $3
-        GROUP BY log_type
-      `, periodParams),
-
-      // therapy_sessions
-      this.pool.query(`
-        SELECT ts.id, ts.therapy_type, ts.occurred_at, ts.duration_minutes, t.name as therapist_name
-        FROM therapy_sessions ts
-        LEFT JOIN therapists t ON ts.therapist_id = t.id
-        WHERE ${scopeClause('ts.user_id', 'ts.child_id', 4)} AND ts.child_id = $2 AND ts.occurred_at >= $3
-        ORDER BY ts.occurred_at DESC
-        LIMIT 10
-      `, periodParams),
-
-      // therapy aggregation (true count + breakdown)
-      this.pool.query(`
-        SELECT therapy_type, COUNT(*)::int AS cnt
-        FROM therapy_sessions
-        WHERE ${scopeClause('user_id', 'child_id', 4)} AND child_id = $2 AND occurred_at >= $3
-        GROUP BY therapy_type
-      `, periodParams),
-    ]);
-
-    // Batch 2 (4 queries)
-    const [
-      therapistRows,
-      medicationRows,
-      comorbidityRows,
-      appointmentRows,
-    ] = await Promise.all([
-      // therapists (active = any session in the period)
-      this.pool.query(`
-        SELECT DISTINCT t.id, t.name, t.specialty
-        FROM therapists t
-        JOIN therapy_sessions ts ON ts.therapist_id = t.id
-        WHERE ${scopeClause('t.user_id', 'ts.child_id', 4)} AND ts.child_id = $2 AND ts.occurred_at >= $3
-      `, periodParams),
-
-      // medications
-      this.pool.query(`
-        SELECT id, name, dosage, frequency, start_date
-        FROM medications
-        WHERE ${scopeClause('user_id', 'child_id', 3)} AND child_id = $2 AND active = true
-        ORDER BY created_at DESC
-      `, baseParams),
-
-      // comorbidities
-      this.pool.query(`
-        SELECT id, condition_name, icd_code, diagnosis_date
-        FROM comorbidities
-        WHERE ${scopeClause('user_id', 'child_id', 3)} AND child_id = $2
-        ORDER BY diagnosis_date DESC NULLS LAST
-      `, baseParams),
-
-      // medical_appointments
-      this.pool.query(`
-        SELECT id, specialty, occurred_at, follow_up_date, notes
-        FROM medical_appointments
-        WHERE ${scopeClause('user_id', 'child_id', 4)} AND child_id = $2 AND occurred_at >= $3
-        ORDER BY occurred_at DESC
-        LIMIT 5
-      `, periodParams),
-    ]);
-
-    // Batch 3 (4 queries)
-    const [
-      milestoneRows,
-      commLogRows,
-      educationPlanRows,
-      schoolCommRows,
-    ] = await Promise.all([
-      // developmental_milestones
-      this.pool.query(`
-        SELECT status, COUNT(*) as cnt
-        FROM developmental_milestones
-        WHERE ${scopeClause('user_id', 'child_id', 3)} AND child_id = $2
-        GROUP BY status
-      `, baseParams),
-
-      // communication_logs
-      this.pool.query(`
-        SELECT id, entry_type, occurred_at, words_count, description
-        FROM communication_logs
-        WHERE ${scopeClause('user_id', 'child_id', 4)} AND child_id = $2 AND occurred_at >= $3
-        ORDER BY occurred_at DESC
-        LIMIT 5
-      `, periodParams),
-
-      // education_plans
-      this.pool.query(`
-        SELECT id, school_name, plan_type, academic_year, start_date, review_date
-        FROM education_plans
-        WHERE ${scopeClause('user_id', 'child_id', 3)} AND child_id = $2
-        ORDER BY start_date DESC
-        LIMIT 5
-      `, baseParams),
-
-      // school_communications
-      this.pool.query(`
-        SELECT id, comm_type, subject, occurred_at, attendees
-        FROM school_communications
-        WHERE ${scopeClause('user_id', 'child_id', 4)} AND child_id = $2 AND occurred_at >= $3
-        ORDER BY occurred_at DESC
-        LIMIT 5
-      `, periodParams),
-    ]);
+    const summary = (summaryResult.rows[0] ?? {}) as Record<string, unknown>;
+    const asRows = (val: unknown): Array<Record<string, unknown>> =>
+      Array.isArray(val) ? (val as Array<Record<string, unknown>>) : [];
+    const toIsoTimestamp = (val: unknown): string =>
+      val instanceof Date ? val.toISOString() : new Date(val as string).toISOString();
 
     // Build logs.byType
     const logsByType: Record<string, number> = {};
-    for (const row of logRows.rows) {
-      logsByType[row.log_type as string] = parseInt(row.cnt as string, 10);
+    for (const row of asRows(summary.log_counts)) {
+      logsByType[row.log_type as string] = parseInt(String(row.cnt), 10);
     }
     const totalLogs = Object.values(logsByType).reduce((a, b) => a + b, 0);
 
     // Build therapy.byType from aggregation query (not the LIMIT 10 detail rows)
     const therapyByType: Record<string, number> = {};
     let therapySessionCount = 0;
-    for (const row of therapyAggRows.rows) {
-      const cnt = parseInt(row.cnt as string, 10);
+    for (const row of asRows(summary.therapy_counts)) {
+      const cnt = parseInt(String(row.cnt), 10);
       therapyByType[row.therapy_type as string] = cnt;
       therapySessionCount += cnt;
     }
 
     // Build milestone stats
     const milestoneStats = { achieved: 0, inProgress: 0, notYet: 0, regressed: 0 };
-    for (const row of milestoneRows.rows) {
-      const cnt = parseInt(row.cnt as string, 10);
+    for (const row of asRows(summary.milestone_counts)) {
+      const cnt = parseInt(String(row.cnt), 10);
       const status = row.status as string;
       if (status === 'achieved') milestoneStats.achieved = cnt;
       else if (status === 'in_progress') milestoneStats.inProgress = cnt;
@@ -244,10 +282,10 @@ export class ConsolidatedReportService {
       generatedAt: now.toISOString(),
       period: { from: from.toISOString(), to: to.toISOString() },
       assessments: {
-        recent: assessmentRows.rows.map((row) => ({
+        recent: asRows(summary.recent_assessments).map((row) => ({
           id: row.id as string,
           instrumentId: row.instrument_id as string,
-          completedAt: row.completed_at ? (row.completed_at as Date).toISOString() : null,
+          completedAt: row.completed_at ? toIsoTimestamp(row.completed_at) : null,
           scoresJson: (row.scores_json ?? {
             auditivo: row.auditory_processing_raw_score,
             visual: row.visual_processing_raw_score,
@@ -260,71 +298,71 @@ export class ConsolidatedReportService {
             atencao: row.attention_responses_raw_score,
           }) as Record<string, unknown> | null,
         })),
-        count: Number(assessmentCountResult.rows[0]?.cnt ?? 0),
+        count: Number(summary.assessment_count ?? 0),
       },
       logs: {
         byType: logsByType,
         totalCount: totalLogs,
       },
       therapy: {
-        activeTherapists: therapistRows.rows.map((row) => ({
+        activeTherapists: asRows(summary.active_therapists).map((row) => ({
           id: row.id as string,
           name: row.name as string,
           specialty: row.specialty as string,
         })),
-        recentSessions: sessionRows.rows.map((row) => ({
+        recentSessions: asRows(summary.recent_sessions).map((row) => ({
           id: row.id as string,
           therapyType: row.therapy_type as string,
-          occurredAt: (row.occurred_at as Date).toISOString(),
-          durationMinutes: row.duration_minutes != null ? parseInt(row.duration_minutes as string, 10) : null,
+          occurredAt: toIsoTimestamp(row.occurred_at),
+          durationMinutes: row.duration_minutes != null ? parseInt(String(row.duration_minutes), 10) : null,
           therapistName: row.therapist_name as string | null,
         })),
         sessionCount: therapySessionCount,
         byType: therapyByType,
       },
       medical: {
-        activeMedications: medicationRows.rows.map((row) => ({
+        activeMedications: asRows(summary.active_medications).map((row) => ({
           id: row.id as string,
           name: row.name as string,
           dosage: row.dosage as string | null,
           frequency: row.frequency as string | null,
           startDate: row.start_date as string | null,
         })),
-        comorbidities: comorbidityRows.rows.map((row) => ({
+        comorbidities: asRows(summary.comorbidities).map((row) => ({
           id: row.id as string,
           conditionName: row.condition_name as string,
           icdCode: row.icd_code as string | null,
         })),
-        recentAppointments: appointmentRows.rows.map((row) => ({
+        recentAppointments: asRows(summary.recent_appointments).map((row) => ({
           id: row.id as string,
           specialty: row.specialty as string,
-          occurredAt: (row.occurred_at as Date).toISOString(),
+          occurredAt: toIsoTimestamp(row.occurred_at),
           followUpDate: row.follow_up_date as string | null,
         })),
       },
       development: {
         milestoneStats,
-        recentCommunicationLogs: commLogRows.rows.map((row) => ({
+        recentCommunicationLogs: asRows(summary.recent_communication_logs).map((row) => ({
           id: row.id as string,
           entryType: row.entry_type as string,
-          occurredAt: (row.occurred_at as Date).toISOString(),
-          wordsCount: row.words_count != null ? parseInt(row.words_count as string, 10) : null,
+          occurredAt: toIsoTimestamp(row.occurred_at),
+          wordsCount: row.words_count != null ? parseInt(String(row.words_count), 10) : null,
           description: row.description as string | null,
         })),
       },
       education: {
-        plans: educationPlanRows.rows.map((row) => ({
+        plans: asRows(summary.education_plans).map((row) => ({
           id: row.id as string,
           schoolName: row.school_name as string,
           planType: row.plan_type as string,
           academicYear: row.academic_year as string,
           startDate: row.start_date as string,
         })),
-        recentComms: schoolCommRows.rows.map((row) => ({
+        recentComms: asRows(summary.recent_school_comms).map((row) => ({
           id: row.id as string,
           commType: row.comm_type as string,
           subject: row.subject as string,
-          occurredAt: (row.occurred_at as Date).toISOString(),
+          occurredAt: toIsoTimestamp(row.occurred_at),
         })),
       },
     };

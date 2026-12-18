@@ -221,23 +221,37 @@ export class AppointmentPrepService {
     const periodDays = Math.max(1, Math.ceil((now.getTime() - from.getTime()) / DAY_MS));
     const childId = appt.getChildId();
 
-    const report = await this.consolidated.getSummary(userId, childId, periodDays);
     const fromIso = from.toISOString();
 
-    const [goalRows, medChangeRows] = await Promise.all([
+    // Run consolidated summary alongside goal progress & medication changes
+    // (bounded to <= 2 concurrent DB ops under DB_POOL_MAX=2 by sequencing the
+    // two lightweight prep queries together against the single-query summary).
+    const [report, goalRows, medChangeRows] = await Promise.all([
+      this.consolidated.getSummary(userId, childId, periodDays),
       sections.goals
         ? this.pool.query(
-            `SELECT g.id, g.title, g.measure, g.unit, g.baseline_value, g.target_value,
-               (SELECT e.value FROM goal_progress_entries e
-                 WHERE e.goal_id = g.id AND e.recorded_at < $2 ORDER BY e.recorded_at DESC LIMIT 1) AS start_value,
-               (SELECT e.value FROM goal_progress_entries e
-                 WHERE e.goal_id = g.id ORDER BY e.recorded_at DESC LIMIT 1) AS latest_value,
-               (SELECT COUNT(*)::int FROM goal_progress_entries e
-                 WHERE e.goal_id = g.id AND e.recorded_at >= $2) AS entries_in_period
-             FROM goals g
-             WHERE g.child_id = $1 AND g.status = 'active'
-             ORDER BY g.created_at DESC
-             LIMIT 20`,
+            `WITH active_goals AS (
+               SELECT id, title, measure, unit, baseline_value, target_value, created_at
+               FROM goals
+               WHERE child_id = $1 AND status = 'active'
+               ORDER BY created_at DESC
+               LIMIT 20
+             ),
+             entry_stats AS (
+               SELECT
+                 e.goal_id,
+                 COUNT(*) FILTER (WHERE e.recorded_at >= $2)::int AS entries_in_period,
+                 (ARRAY_AGG(e.value ORDER BY e.recorded_at DESC) FILTER (WHERE e.recorded_at < $2))[1] AS start_value,
+                 (ARRAY_AGG(e.value ORDER BY e.recorded_at DESC))[1] AS latest_value
+               FROM goal_progress_entries e
+               JOIN active_goals ag ON ag.id = e.goal_id
+               GROUP BY e.goal_id
+             )
+             SELECT g.id, g.title, g.measure, g.unit, g.baseline_value, g.target_value,
+                    es.start_value, es.latest_value, COALESCE(es.entries_in_period, 0) AS entries_in_period
+             FROM active_goals g
+             LEFT JOIN entry_stats es ON es.goal_id = g.id
+             ORDER BY g.created_at DESC`,
             [childId, fromIso],
           )
         : Promise.resolve({ rows: [] as Record<string, unknown>[] }),

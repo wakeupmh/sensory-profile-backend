@@ -523,8 +523,8 @@ describe('SmartFormService', () => {
       repo.findTemplateByIdAnyOwner.mockResolvedValue(makeTemplate({ status: 'ready', schemaJson: schema }));
       (dbPool.query as jest.Mock).mockImplementation(async (sql: string, params: unknown[]) => {
         if (sql.includes('sensory_responses')) {
-          expect(params).toEqual([USER_ID, CHILD_ID, 'atec']);
-          return { rows: [{ item_id: '2003', response: '2', assessment_date: new Date('2026-11-02T12:00:00Z') }] };
+          expect(params).toEqual([USER_ID, CHILD_ID, ['atec']]);
+          return { rows: [{ instrument_id: 'atec', item_id: '2003', response: '2', assessment_date: new Date('2026-11-02T12:00:00Z') }] };
         }
         return { rows: [] };
       });
@@ -580,6 +580,97 @@ describe('SmartFormService', () => {
       const queried = (dbPool.query as jest.Mock).mock.calls.some(([sql]) => String(sql).includes('sensory_responses'));
       expect(queried).toBe(false);
       expect(sub.getAnswersJson().q3).toBeUndefined();
+    });
+
+    it('queries referenced instruments with a single batched DISTINCT ON statement', async () => {
+      const { service, repo, dbPool } = makeHarness();
+      const schema: SmartFormSchema = {
+        sections: [
+          {
+            id: 's',
+            title: 'S',
+            fields: [
+              {
+                id: 'a3',
+                label: 'ATEC 3',
+                type: 'single_choice',
+                options: [
+                  { value: 'o0', label: 'Nunca' },
+                  { value: 'o1', label: 'Às vezes' },
+                  { value: 'o2', label: 'Quase sempre' },
+                ],
+                instrumentRef: { instrumentId: 'atec', itemNumber: 3 },
+              },
+              {
+                id: 'a4',
+                label: 'ATEC 4',
+                type: 'single_choice',
+                options: [
+                  { value: 'o0', label: 'Nunca' },
+                  { value: 'o1', label: 'Às vezes' },
+                  { value: 'o2', label: 'Quase sempre' },
+                ],
+                instrumentRef: { instrumentId: 'atec', itemNumber: 4 },
+              },
+            ],
+          },
+        ],
+      };
+      repo.findTemplateByIdAnyOwner.mockResolvedValue(makeTemplate({ status: 'ready', schemaJson: schema }));
+      (dbPool.query as jest.Mock).mockImplementation(async (sql: string, params: unknown[]) => {
+        if (sql.includes('sensory_responses')) {
+          expect(sql).toContain('DISTINCT ON (instrument_id)');
+          expect(sql).toContain('ANY($3::text[])');
+          expect(params).toEqual([USER_ID, CHILD_ID, ['atec']]);
+          return {
+            rows: [
+              { instrument_id: 'atec', item_id: '2003', response: '2', assessment_date: new Date('2026-11-02T12:00:00Z') },
+              { instrument_id: 'atec', item_id: '2004', response: '1', assessment_date: new Date('2026-11-02T12:00:00Z') },
+            ],
+          };
+        }
+        return { rows: [] };
+      });
+      jest
+        .spyOn(service as unknown as { assertChildAccess: (c: string, u: string) => Promise<string> }, 'assertChildAccess')
+        .mockResolvedValue(USER_ID);
+      repo.save.mockImplementation(async (input) =>
+        makeSubmission({ id: input.id, answersJson: input.answersJson, prefillMetaJson: input.prefillMetaJson }),
+      );
+
+      const sub = await runWithScope({ actingUserId: USER_ID }, () =>
+        service.create({ templateId: TEMPLATE_ID, childId: CHILD_ID }, USER_ID),
+      );
+
+      const respCalls = (dbPool.query as jest.Mock).mock.calls.filter(([sql]) => String(sql).includes('sensory_responses'));
+      expect(respCalls).toHaveLength(1);
+      expect(sub.getAnswersJson().a3).toBe('o2');
+      expect(sub.getAnswersJson().a4).toBe('o1');
+    });
+
+    it('converseOnSubmission does not presign unused S3 template URLs', async () => {
+      const { service, repo, storage, bedrockSend } = makeHarness();
+      const schema: SmartFormSchema = {
+        sections: [{ id: 's', title: 'S', fields: [{ id: 'f1', label: 'Nome', type: 'text' }] }],
+      };
+      repo.findById.mockResolvedValue(makeSubmission());
+      repo.findTemplateByIdAnyOwner.mockResolvedValue(
+        makeTemplate({ status: 'ready', schemaJson: schema, pageS3Keys: ['p1.jpg', 'p2.jpg', 'p3.jpg'] }),
+      );
+      bedrockSend.mockResolvedValue({
+        output: {
+          message: {
+            content: [{ text: JSON.stringify({ message: 'Oi!', answers: {}, done: false }) }],
+          },
+        },
+        stopReason: 'end_turn',
+      });
+
+      await service.converseOnSubmission(SUBMISSION_ID, USER_ID, {
+        messages: [{ role: 'user', content: 'oi' }],
+      });
+
+      expect(storage.getDownloadUrl).not.toHaveBeenCalled();
     });
   });
 

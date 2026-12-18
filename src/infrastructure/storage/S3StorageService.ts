@@ -22,6 +22,10 @@ export const DOWNLOAD_URL_TTL_SECONDS = 15 * 60; // 15 minutes to view/download
  * AWS_S3_BUCKET only fails the specific request that needs it, not server
  * boot.
  */
+// Share one S3Client per region across all route-level S3StorageService
+// instances so Lambda reuses a single credential chain and HTTP keep-alive pool.
+const sharedClients = new Map<string, S3Client>();
+
 export class S3StorageService {
   private client: S3Client | null = null;
 
@@ -34,7 +38,12 @@ export class S3StorageService {
         's3',
       );
     }
-    this.client = new S3Client({ region });
+    let shared = sharedClients.get(region);
+    if (!shared) {
+      shared = new S3Client({ region });
+      sharedClients.set(region, shared);
+    }
+    this.client = shared;
     return this.client;
   }
 

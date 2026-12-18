@@ -92,24 +92,34 @@ export class PgDailyLogRepository implements DailyLogRepository {
 
     const { where, params } = TABLE.listWhere(userId, filters);
 
-    const countResult = await pool.query(
-      `SELECT COUNT(*) FROM daily_logs WHERE ${where}`,
-      params
-    );
-
-    params.push(limit, offset);
+    // Fetch rows and total count in a single round-trip via window function.
+    // Only fall back to COUNT(*) when a page past the end returns 0 rows.
+    const dataParams = [...params, limit, offset];
     const dataResult = await pool.query(
-      `SELECT ${TABLE.columnsOf(SUMMARY)}
+      `SELECT ${TABLE.columnsOf(SUMMARY)}, COUNT(*) OVER()::int AS __total_count
        FROM daily_logs
        WHERE ${where}
        ORDER BY occurred_at DESC
-       LIMIT $${params.length - 1} OFFSET $${params.length}`,
-      params
+       LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length}`,
+      dataParams
     );
+
+    let total: number;
+    if (dataResult.rows.length > 0) {
+      total = Number(dataResult.rows[0].__total_count);
+    } else if (offset === 0) {
+      total = 0;
+    } else {
+      const countResult = await pool.query(
+        `SELECT COUNT(*) FROM daily_logs WHERE ${where}`,
+        params
+      );
+      total = Number(countResult.rows[0].count);
+    }
 
     return {
       data: dataResult.rows.map((row) => TABLE.pick(row, SUMMARY) satisfies DailyLogSummary),
-      total: Number(countResult.rows[0].count),
+      total,
       page,
       limit,
     };

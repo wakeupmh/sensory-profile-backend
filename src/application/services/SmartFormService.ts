@@ -928,29 +928,28 @@ Regras:
     );
     if (!hasAnyPrefillKey) return { answersJson, prefillMetaJson };
 
-    let summary: ConsolidatedSummary | null = null;
-    try {
-      summary = await this.consolidatedService.getSummary(callerUserId, childId, 365);
-    } catch (err) {
-      logger.warn('[SmartFormService] consolidated summary unavailable for prefill', {
-        childId,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-
-    let learningsRows: Array<{ title: string; summary: string }> = [];
-    try {
-      const res = await this.dbPool.query<{ title: string; summary: string }>(
-        `SELECT title, summary FROM learnings
-         WHERE user_id = $1 AND child_id = $2 AND status = 'active'
-         ORDER BY learned_at DESC
-         LIMIT 5`,
-        [ownerUserId, childId],
-      );
-      learningsRows = res.rows;
-    } catch {
-      // non-fatal: learnings prefill is optional
-    }
+    // Run consolidated summary and learnings query concurrently (2 ops, fits DB_POOL_MAX=2).
+    const [summary, learningsRows] = await Promise.all([
+      this.consolidatedService
+        .getSummary(callerUserId, childId, 365)
+        .catch((err): ConsolidatedSummary | null => {
+          logger.warn('[SmartFormService] consolidated summary unavailable for prefill', {
+            childId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          return null;
+        }),
+      this.dbPool
+        .query<{ title: string; summary: string }>(
+          `SELECT title, summary FROM learnings
+           WHERE user_id = $1 AND child_id = $2 AND status = 'active'
+           ORDER BY learned_at DESC
+           LIMIT 5`,
+          [ownerUserId, childId],
+        )
+        .then((res) => res.rows)
+        .catch((): Array<{ title: string; summary: string }> => []),
+    ]);
 
     const prefillMap: Partial<Record<VelaPrefillKey, { value: string; sourceLabel: string }>> = {};
 
@@ -1104,34 +1103,60 @@ Regras:
       byInstrument.set(instrumentId, list);
     }
 
-    for (const [instrumentId, instrumentFields] of byInstrument) {
-      let rows: Array<{ item_id: string; response: string | null; assessment_date: Date | null }> = [];
-      try {
-        const res = await this.dbPool.query<{ item_id: string; response: string | null; assessment_date: Date | null }>(
-          `SELECT r.item_id, r.response, a.assessment_date
-             FROM sensory_responses r
-             JOIN sensory_assessments a ON a.id = r.assessment_id
-            WHERE a.id = (
-              SELECT id FROM sensory_assessments
-               WHERE user_id = $1 AND child_id = $2 AND instrument_id = $3
-               ORDER BY assessment_date DESC NULLS LAST, created_at DESC
-               LIMIT 1
-            )`,
-          [ownerUserId, childId, instrumentId],
-        );
-        rows = res.rows;
-      } catch (err) {
-        logger.warn('[SmartFormService] instrument prefill unavailable', {
-          instrumentId,
-          error: err instanceof Error ? err.message : String(err),
-        });
-        continue;
-      }
-      if (rows.length === 0) continue;
+    if (byInstrument.size === 0) return;
 
-      const byItem = new Map(rows.map((row) => [String(row.item_id), row.response]));
-      const dateLabel = rows[0].assessment_date
-        ? formatAppDate(rows[0].assessment_date)
+    // Fetch latest assessment responses for all referenced instruments in a
+    // single round-trip instead of an N+1 query loop per instrument.
+    const instrumentIds = Array.from(byInstrument.keys());
+    let rows: Array<{
+      instrument_id: string;
+      item_id: string;
+      response: string | null;
+      assessment_date: Date | null;
+    }> = [];
+    try {
+      const res = await this.dbPool.query<{
+        instrument_id: string;
+        item_id: string;
+        response: string | null;
+        assessment_date: Date | null;
+      }>(
+        `WITH latest_assessments AS (
+           SELECT DISTINCT ON (instrument_id) id, instrument_id, assessment_date
+           FROM sensory_assessments
+           WHERE user_id = $1 AND child_id = $2 AND instrument_id = ANY($3::text[])
+           ORDER BY instrument_id, assessment_date DESC NULLS LAST, created_at DESC
+         )
+         SELECT la.instrument_id, r.item_id, r.response, la.assessment_date
+         FROM latest_assessments la
+         JOIN sensory_responses r ON r.assessment_id = la.id`,
+        [ownerUserId, childId, instrumentIds],
+      );
+      rows = res.rows;
+    } catch (err) {
+      logger.warn('[SmartFormService] instrument prefill unavailable', {
+        instrumentIds,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return;
+    }
+    if (rows.length === 0) return;
+
+    const rowsByInstrument = new Map<string, typeof rows>();
+    for (const row of rows) {
+      const key = row.instrument_id ?? (instrumentIds.length === 1 ? instrumentIds[0] : '');
+      const list = rowsByInstrument.get(key) ?? [];
+      list.push(row);
+      rowsByInstrument.set(key, list);
+    }
+
+    for (const [instrumentId, instrumentFields] of byInstrument) {
+      const instRows = rowsByInstrument.get(instrumentId);
+      if (!instRows?.length) continue;
+
+      const byItem = new Map(instRows.map((row) => [String(row.item_id), row.response]));
+      const dateLabel = instRows[0].assessment_date
+        ? formatAppDate(instRows[0].assessment_date)
         : 'recente';
       const label = instrumentId.toUpperCase();
 
@@ -1156,8 +1181,13 @@ Regras:
     userId: string,
     input: ConversationTurnInput,
   ): Promise<ConversationTurnResult> {
-    const context = await this.getSubmissionWithContext(submissionId, userId);
-    const schema = context.template.getSchemaJson();
+    // Load submission + template without presigning up to 16 unused S3 URLs.
+    const submission = await this.getById(submissionId, userId);
+    const template = await this.smartFormRepo.findTemplateByIdAnyOwner(submission.getTemplateId());
+    if (!template) {
+      throw new NotFoundError('Modelo de formulário', submission.getTemplateId());
+    }
+    const schema = template.getSchemaJson();
     if (!schema || !schema.sections?.length) {
       throw new ValidationError('O formulário ainda não está pronto para conversa');
     }
@@ -1167,7 +1197,7 @@ Regras:
       modelId: this.getModelId(),
       label: 'smart-form.converse',
       system: CONVERSATION_SYSTEM_PROMPT,
-      content: buildConversationUserMessage(schema, context.submission.getAnswersJson(), input),
+      content: buildConversationUserMessage(schema, submission.getAnswersJson(), input),
       maxTokens: 1500,
       temperature: 0.4,
     });
