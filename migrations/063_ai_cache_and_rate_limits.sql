@@ -34,3 +34,8 @@ CREATE TABLE IF NOT EXISTS rate_limit_buckets (
 
 CREATE INDEX IF NOT EXISTS idx_rate_limit_buckets_expires_at
   ON rate_limit_buckets(expires_at);
+
+-- Defense-in-depth for Supabase PostgREST: enable RLS with no public policies
+-- (backend pg owner role bypasses RLS). Matches migrations 040/041/045/051/057.
+ALTER TABLE ai_response_cache ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rate_limit_buckets ENABLE ROW LEVEL SECURITY;
