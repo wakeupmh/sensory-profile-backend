@@ -100,6 +100,13 @@ const TABLES_INTENTIONALLY_NOT_CHILD_SCOPED = new Map([
     // profissional (viewer_user_id), não dado da criança, e não tem user_id.
     'última visita do profissional: chaveada por viewer_user_id, sem coluna user_id',
   ],
+  [
+    'ai_response_cache',
+    // Cache efêmero de resumos/briefs de IA por (child_id, kind, period_days)
+    // sem coluna user_id; lido/gravado apenas por AISummaryService DEPOIS que
+    // ConsolidatedReportService.getSummary verifica autorização e escopo do care team.
+    'cache efêmero de IA sem user_id: acessado somente após autorização em ConsolidatedReportService.getSummary',
+  ],
 ]);
 
 /**
