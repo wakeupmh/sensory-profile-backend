@@ -9,6 +9,7 @@ import {
   DocumentFilters,
 } from '../../domain/repositories/DocumentRepository';
 import { S3StorageService } from '../../infrastructure/storage/S3StorageService';
+import { deleteOrQueueObject } from '../../infrastructure/storage/deleteOrQueueObject';
 import { BaseDomainService } from './BaseDomainService';
 import { assertChildOwned } from './childAccess';
 import {
@@ -120,6 +121,9 @@ export class DocumentService extends BaseDomainService<
     // previous order (S3 first → DB fails) left a row whose download-url pointed
     // at a deleted object — unrecoverable without manual SQL.
     await super.remove(id, userId);
-    await this.storage.deleteObject(document.getStorageKey());
+    await deleteOrQueueObject(this.pool, this.storage, document.getStorageKey(), {
+      context: 'DocumentService',
+      resourceId: id,
+    });
   }
 }

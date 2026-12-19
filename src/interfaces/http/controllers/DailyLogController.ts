@@ -107,8 +107,9 @@ export class DailyLogController {
     const userId = requireUserId(req);
     logger.info(`[dailyLog.remove] id=${id} userId=${userId}`);
 
-    await this.attachmentService.removeAllForLog(id, userId);
+    const attachmentKeys = await this.attachmentService.listKeysForWritableLog(id, userId);
     await this.service.remove(id, userId);
+    await this.attachmentService.deleteStorageObjects(id, attachmentKeys);
 
     res.status(204).send();
   });

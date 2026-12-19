@@ -17,6 +17,9 @@ jest.mock('../../middleware/authMiddleware', () => ({
 jest.mock('../../middleware/delegationMiddleware', () => ({
   createDelegationMiddleware: () => (_req: Request, _res: Response, next: NextFunction) => next(),
 }));
+jest.mock('../../middleware/consentMiddleware', () => ({
+  requireConsent: (_req: Request, _res: Response, next: NextFunction) => next(),
+}));
 jest.mock('../../middleware/careTeamScopeMiddleware', () => {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const scope = require('infrastructure/database/requestScope');

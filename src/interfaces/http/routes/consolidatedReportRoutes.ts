@@ -9,7 +9,7 @@ import { AiSummaryHistoryService } from '../../../application/services/AiSummary
 import { AiResponseCache } from '../../../infrastructure/ai/AiResponseCache';
 import { ConsolidatedReportController } from '../controllers/ConsolidatedReportController';
 import { AiInsightsController } from '../controllers/AiInsightsController';
-import { perUserLimiter } from '../middleware/rateLimiters';
+import { perUserLimiter, publicLinkLimiter } from '../middleware/rateLimiters';
 import { accessLogService, domainRouter } from './domainRouter';
 import { requireConsent } from '../middleware/consentMiddleware';
 
@@ -76,7 +76,7 @@ secure.post(
  * puro como os outros.
  */
 const router = Router();
-router.get('/shared/:token', controller.getSharedSummary.bind(controller));
+router.get('/shared/:token', publicLinkLimiter, controller.getSharedSummary.bind(controller));
 router.use(secure);
 
 export default router;

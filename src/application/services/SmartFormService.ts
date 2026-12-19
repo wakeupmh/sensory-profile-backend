@@ -5,6 +5,7 @@ import { z } from 'zod';
 import pool from '../../infrastructure/database/connection';
 import { currentScope } from '../../infrastructure/database/requestScope';
 import { S3StorageService } from '../../infrastructure/storage/S3StorageService';
+import { deleteOrQueueObject } from '../../infrastructure/storage/deleteOrQueueObject';
 import {
   CONVERSATION_SYSTEM_PROMPT,
   ConversationTurnInput,
@@ -619,7 +620,14 @@ export class SmartFormService extends BaseDomainService<
     const deleted = await this.smartFormRepo.deleteTemplate(templateId, userId);
     if (!deleted) throw new NotFoundError('Modelo de formulário', templateId);
 
-    await Promise.allSettled(keys.map((key) => this.storage.deleteObject(key)));
+    await Promise.allSettled(
+      keys.map((key) =>
+        deleteOrQueueObject(this.dbPool, this.storage, key, {
+          context: 'SmartFormService',
+          resourceId: templateId,
+        }),
+      ),
+    );
   }
 
   /**

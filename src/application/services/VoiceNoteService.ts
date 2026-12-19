@@ -2,6 +2,7 @@ import { Pool } from 'pg';
 import { v7 as uuidv7 } from 'uuid';
 import { NotFoundError, ServiceUnavailableError, ValidationError } from '../../infrastructure/utils/errors/CustomErrors';
 import { S3StorageService } from '../../infrastructure/storage/S3StorageService';
+import { deleteOrQueueObject } from '../../infrastructure/storage/deleteOrQueueObject';
 import {
   TranscriptionService,
   mimeToAudioExtension,
@@ -157,10 +158,10 @@ export class VoiceNoteService {
         [transcript, row.id],
       );
       if (result.rows.length === 0) return toVoiceNote(await this.findRow(row.user_id, row.id));
-      // Depois do UPDATE, e best-effort: o texto já está salvo, e uma falha do
-      // S3 não deve transformar um ditado bem-sucedido em erro para o usuário.
-      // A limpeza de abandonados varre o que sobrar.
-      void this.discardAudio(row);
+      // Await deletion before returning so Lambda does not freeze mid-delete,
+      // and fall back to pending_storage_deletions on transient S3 failures.
+      // deleteOrQueueObject never throws, so the ready dictation stays intact.
+      await this.discardAudio(row);
       void this.transcription.deleteJob(row.transcribe_job_name as string);
       return toVoiceNote(result.rows[0] as VoiceNoteRow);
     } catch (e) {
@@ -184,14 +185,10 @@ export class VoiceNoteService {
   private async discardAudio(row: VoiceNoteRow): Promise<void> {
     const keys = [row.audio_storage_key, row.transcript_key].filter((k): k is string => k !== null);
     for (const key of keys) {
-      try {
-        await this.storage.deleteObject(key);
-      } catch (e) {
-        logger.warn('[VoiceNoteService] failed to discard voice note audio', {
-          noteId: row.id,
-          error: e instanceof Error ? e.message : String(e),
-        });
-      }
+      await deleteOrQueueObject(this.pool, this.storage, key, {
+        context: 'VoiceNoteService',
+        resourceId: row.id,
+      });
     }
   }
 
@@ -207,7 +204,7 @@ export class VoiceNoteService {
     );
     // Mesmo no erro o áudio vai embora: sem transcrição ele não serve para
     // nada, e reprocessar é regravar (são segundos de fala, não um relato).
-    void this.discardAudio(row);
+    await this.discardAudio(row);
     return toVoiceNote(result.rows[0] as VoiceNoteRow);
   }
 

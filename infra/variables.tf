@@ -55,7 +55,7 @@ variable "additional_cors_origins" {
 variable "cloudfront_price_class" {
   description = "CloudFront price class."
   type        = string
-  default     = "PriceClass_100"
+  default     = "PriceClass_All"
 }
 
 variable "bedrock_model_id" {

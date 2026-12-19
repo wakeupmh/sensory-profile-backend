@@ -115,3 +115,14 @@ export const uploadUrlLimiter = perUserLimiter({
   max: 120,
   message: 'Muitos envios. Tente novamente em uma hora.',
 });
+
+/**
+ * Shared per-IP limiter for unauthenticated public share links
+ * (`/shared/:token`, `/public/:token`). Mirrors `calendarFeedRoutes`'s 60/15min cap.
+ */
+export const publicLinkLimiter = perUserLimiter({
+  name: 'public-link',
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  message: 'Muitas leituras deste link. Tente novamente em alguns minutos.',
+});

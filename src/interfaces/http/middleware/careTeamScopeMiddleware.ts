@@ -59,6 +59,7 @@ function pgCode(error: unknown): string | undefined {
  * delegação continua valendo.
  */
 const DEFAULT_GRANTS_CACHE_TTL_MS = 30_000;
+const MAX_CACHED_GRANTS = 5000;
 
 interface CachedGrants {
   childIds: string[];
@@ -112,6 +113,13 @@ export function createCareTeamScopeMiddleware(
           const { rows } = await db.query(GRANTS_SQL, [memberUserId]);
           careTeamChildIds = rows.map((row) => row.child_id);
           if (ttlMs > 0) {
+            if (!cache.has(memberUserId) && cache.size >= MAX_CACHED_GRANTS) {
+              // Evict oldest entry (Map preserves insertion order)
+              const firstKey = cache.keys().next().value;
+              if (firstKey !== undefined) {
+                cache.delete(firstKey);
+              }
+            }
             cache.set(memberUserId, { childIds: careTeamChildIds, expiresAt: now + ttlMs });
           }
         } catch (error) {
