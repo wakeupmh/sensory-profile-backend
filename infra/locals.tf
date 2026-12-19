@@ -9,12 +9,12 @@ locals {
     "/",
   )
 
-  # Origem da API que o app chama (CSP connect-src). Sem a Function URL (backend
-  # desligado no bootstrap) cai para "https:", o comportamento antigo.
+  # Origem da API que o app chama (CSP connect-src). Usa o wildcard regional
+  # da Lambda Function URL por padrão para evitar ciclo no grafo do Terraform
+  # (CloudFront -> Response Headers Policy -> Lambda URL -> Lambda -> CloudFront).
   api_origin = trimsuffix(coalesce(
     var.api_origin_override,
-    try(aws_lambda_function_url.backend[0].function_url, null),
-    "https:",
+    "https://*.lambda-url.${var.aws_region}.on.aws",
   ), "/")
 
   cors_origins = distinct(compact(concat([local.frontend_url], var.additional_cors_origins)))
