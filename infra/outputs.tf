@@ -48,3 +48,19 @@ output "github_deploy_role_arn" {
   description = "IAM role ARN assumed by GitHub Actions via OIDC for automatic main-branch deployments."
   value       = aws_iam_role.github_deploy.arn
 }
+
+output "supabase_smtp_host" {
+  description = "SES SMTP host for Supabase Auth custom SMTP (port 587, STARTTLS)."
+  value       = length(aws_iam_access_key.supabase_smtp) > 0 ? "email-smtp.${var.aws_region}.amazonaws.com" : null
+}
+
+output "supabase_smtp_username" {
+  description = "SES SMTP username for Supabase Auth."
+  value       = one(aws_iam_access_key.supabase_smtp[*].id)
+}
+
+output "supabase_smtp_password" {
+  description = "SES SMTP password for Supabase Auth. Read with: terraform output -raw supabase_smtp_password"
+  value       = one(aws_iam_access_key.supabase_smtp[*].ses_smtp_password_v4)
+  sensitive   = true
+}

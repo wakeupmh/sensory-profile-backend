@@ -161,3 +161,9 @@ variable "api_origin_override" {
   type        = string
   default     = null
 }
+
+variable "supabase_smtp_enabled" {
+  description = "Create an SES SMTP user for Supabase Auth emails (needs email_from_address)."
+  type        = bool
+  default     = true
+}

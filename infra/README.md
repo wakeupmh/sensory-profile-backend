@@ -54,3 +54,18 @@ Terraform `>= 1.10` (`aws ~> 5.0`, `us-east-1`) for deploying `sensory-profile-b
    VITE_SUPABASE_ANON_KEY="<anon-key>" \
    node scripts/verify-e2e.mjs
    ```
+
+## Supabase Auth email (SES SMTP)
+
+Without custom SMTP, Supabase Auth only delivers to members of the project team, a few emails per hour, so sign-up confirmations never reach real users. With `email_from_address` set, `ses_smtp.tf` creates an IAM user that can only send raw email through SES as that sender, plus its SMTP password.
+
+1. `terraform apply`
+2. In Supabase > Authentication > Emails > SMTP Settings, enable custom SMTP:
+   - Host: `terraform output -raw supabase_smtp_host`, port `587`
+   - Username: `terraform output -raw supabase_smtp_username`
+   - Password: `terraform output -raw supabase_smtp_password`
+   - Sender email: the same address as `email_from_address` (verified in SES)
+3. If the SES account is still in the sandbox, it only delivers to verified addresses: request production access in the SES console.
+4. Raise the email limit in Supabase > Authentication > Rate Limits if needed.
+
+Rotate the password with `terraform apply -replace='aws_iam_access_key.supabase_smtp[0]'` and paste the new one into Supabase.
