@@ -57,10 +57,11 @@ interface PoolConfig {
   previousKeys?: Row[];
   selectRow?: Row | null;
   updatedRow?: Row;
+  queueFails?: boolean;
 }
 
 function makePool(config: PoolConfig = {}) {
-  const { childOwned = true, previousKeys = [], selectRow = null, updatedRow } = config;
+  const { childOwned = true, previousKeys = [], selectRow = null, updatedRow, queueFails = false } = config;
   void config.claimTaken;
   const calls: Array<{ sql: string; params: unknown[] }> = [];
   const query = jest.fn().mockImplementation((sql: string, params: unknown[] = []) => {
@@ -70,6 +71,10 @@ function makePool(config: PoolConfig = {}) {
       return Promise.resolve({ rows: previousKeys });
     }
     if (sql.includes('INSERT INTO daily_reports')) return Promise.resolve({ rows: [{ id: REPORT }] });
+    if (sql.includes('INSERT INTO pending_storage_deletions')) {
+      if (queueFails) return Promise.reject(new Error('db queue unavailable'));
+      return Promise.resolve({ rows: [], rowCount: 1 });
+    }
     if (sql.includes('SELECT * FROM daily_reports WHERE id')) {
       return Promise.resolve({ rows: selectRow ? [selectRow] : [] });
     }
@@ -145,7 +150,7 @@ describe('DailyReportService', () => {
 
   test('createDraft deletes the previous recording so it is not orphaned in the bucket', async () => {
     const deleteObject = jest.fn().mockResolvedValue(undefined);
-    const { pool } = makePool({
+    const { pool, calls } = makePool({
       previousKeys: [{ audio_storage_key: 'old-audio', transcript_key: 'old-transcript' }],
       updatedRow: baseRow({ audio_storage_key: 'k' }),
     });
@@ -156,6 +161,74 @@ describe('DailyReportService', () => {
 
     expect(deleteObject).toHaveBeenCalledWith('old-audio');
     expect(deleteObject).toHaveBeenCalledWith('old-transcript');
+    expect(calls.some((c) => c.sql.includes('pending_storage_deletions'))).toBe(false);
+  });
+
+  test('createDraft queues failed stale S3 deletions without failing the request', async () => {
+    const deleteObject = jest.fn().mockImplementation((key: string) =>
+      key === 'old-audio' ? Promise.reject(new Error('S3 timeout')) : Promise.resolve(undefined),
+    );
+    const { pool, calls } = makePool({
+      previousKeys: [{ audio_storage_key: 'old-audio', transcript_key: 'old-transcript' }],
+      updatedRow: baseRow({ audio_storage_key: 'k' }),
+    });
+    const { storage, transcription, ai } = makeCollaborators({ deleteObject });
+    const service = new DailyReportService(pool, storage, transcription, ai);
+
+    const { report, uploadUrl } = await service.createDraft(USER, CHILD, '2026-08-20', 'audio/webm', 1000);
+
+    expect(report.id).toBe(REPORT);
+    expect(uploadUrl).toBe('https://s3.example/upload');
+    const queued = calls.filter((c) => c.sql.includes('INSERT INTO pending_storage_deletions'));
+    expect(queued).toHaveLength(1);
+    expect(queued[0].params).toEqual(['old-audio', 'S3 timeout']);
+    expect(queued[0].sql).toContain('ON CONFLICT (storage_key) DO NOTHING');
+  });
+
+  test('createDraft still succeeds even if queueing a failed S3 deletion also fails', async () => {
+    const deleteObject = jest.fn().mockRejectedValue(new Error('S3 down'));
+    const { pool } = makePool({
+      previousKeys: [{ audio_storage_key: 'old-audio', transcript_key: null }],
+      updatedRow: baseRow({ audio_storage_key: 'k' }),
+      queueFails: true,
+    });
+    const { storage, transcription, ai } = makeCollaborators({ deleteObject });
+    const service = new DailyReportService(pool, storage, transcription, ai);
+
+    await expect(service.createDraft(USER, CHILD, '2026-08-20', 'audio/webm', 1000)).resolves.toMatchObject({
+      uploadUrl: 'https://s3.example/upload',
+    });
+  });
+
+  test('delete queues failed audio and transcript S3 deletions without failing the request', async () => {
+    const deleteObject = jest.fn().mockRejectedValue(new Error('AccessDenied'));
+    const row = baseRow({ audio_storage_key: 'audio-key-1', transcript_key: 'transcript-key-1' });
+    const { pool, calls } = makePool({ selectRow: row });
+    const { storage, transcription, ai } = makeCollaborators({ deleteObject });
+    const service = new DailyReportService(pool, storage, transcription, ai);
+
+    await expect(service.delete(USER, REPORT)).resolves.toBeUndefined();
+
+    const queued = calls.filter((c) => c.sql.includes('INSERT INTO pending_storage_deletions'));
+    expect(queued).toHaveLength(2);
+    expect(queued.map((c) => c.params)).toEqual([
+      ['audio-key-1', 'AccessDenied'],
+      ['transcript-key-1', 'AccessDenied'],
+    ]);
+  });
+
+  test('delete does not enqueue anything when S3 deletes succeed', async () => {
+    const deleteObject = jest.fn().mockResolvedValue(undefined);
+    const row = baseRow({ audio_storage_key: 'audio-key-1', transcript_key: 'transcript-key-1' });
+    const { pool, calls } = makePool({ selectRow: row });
+    const { storage, transcription, ai } = makeCollaborators({ deleteObject });
+    const service = new DailyReportService(pool, storage, transcription, ai);
+
+    await service.delete(USER, REPORT);
+
+    expect(deleteObject).toHaveBeenCalledWith('audio-key-1');
+    expect(deleteObject).toHaveBeenCalledWith('transcript-key-1');
+    expect(calls.some((c) => c.sql.includes('pending_storage_deletions'))).toBe(false);
   });
 
   test('startTranscription refuses a report with no audio uploaded', async () => {
@@ -189,7 +262,7 @@ describe('DailyReportService', () => {
     const { storage, transcription, ai } = makeCollaborators({
       getJob: jest.fn().mockResolvedValue({ status: 'completed', outputKey: 'out.json' }),
       getObjectText: jest.fn().mockResolvedValue(TRANSCRIBE_OUTPUT),
-      structureDailyReport: jest.fn().mockResolvedValue('```json\n{"summary":"Dia tranquilo"}\n```'),
+      structureDailyReport: jest.fn().mockResolvedValue('Segue o resultado:\n```json\n{"summary":"Dia tranquilo"}\n```\nFim.'),
     });
     const service = new DailyReportService(pool, storage, transcription, ai);
 

@@ -11,6 +11,7 @@ import {
 } from '../../infrastructure/transcription/TranscriptionService';
 export { extractTranscript };
 import { AISummaryService } from './AISummaryService';
+import { extractJsonObjectSlice } from '../../infrastructure/ai/bedrockConverse';
 import { LOG_TYPES } from '../../domain/entities/DailyLog';
 import { scopedById, scopedWriteById } from '../../infrastructure/repositories/queryUtils';
 import { currentScope } from '../../infrastructure/database/requestScope';
@@ -231,10 +232,10 @@ export class DailyReportService {
 
     // A linha já não referencia os objetos antigos; deixá-los no bucket seria
     // órfão permanente, invisível para o job de retenção (que acha os
-    // arquivos pela linha). Best-effort: falhar aqui não deve impedir a nova
-    // gravação.
+    // arquivos pela linha). Se o S3 falhar, enfileira em
+    // pending_storage_deletions para nova tentativa sem impedir a gravação.
     for (const stale of previousKeys) {
-      await this.storage.deleteObject(stale).catch(() => undefined);
+      await this.deleteOrQueueObject(id, stale);
     }
 
     const uploadUrl = sizeBytes
@@ -360,14 +361,7 @@ export class DailyReportService {
 
   private async structure(transcript: string, reportDate: string): Promise<Record<string, unknown>> {
     const raw = await this.ai.structureDailyReport(transcript, reportDate);
-    // O prompt pede JSON puro, mas modelos ocasionalmente embrulham em ```json.
-    // Recortar entre a primeira `{` e a última `}` custa uma linha e evita
-    // descartar uma estruturação boa por causa de três crases.
-    const start = raw.indexOf('{');
-    const end = raw.lastIndexOf('}');
-    if (start === -1 || end <= start) throw new Error('Resposta da IA não continha JSON');
-
-    const sanitized = sanitizeStructured(JSON.parse(raw.slice(start, end + 1)));
+    const sanitized = sanitizeStructured(JSON.parse(extractJsonObjectSlice(raw)));
     if (!sanitized) throw new Error('Resposta da IA não tinha o formato esperado');
     return sanitized;
   }
@@ -441,8 +435,40 @@ export class DailyReportService {
     const scope = scopedWriteById('daily_reports', reportId, userId);
     const result = await this.pool.query(`DELETE FROM daily_reports WHERE ${scope.where}`, scope.params);
     if ((result.rowCount ?? 0) === 0) throw new NotFoundError('DailyReport', reportId);
-    if (row.audio_storage_key) await this.storage.deleteObject(row.audio_storage_key).catch(() => undefined);
-    if (row.transcript_key) await this.storage.deleteObject(row.transcript_key).catch(() => undefined);
+    if (row.audio_storage_key) await this.deleteOrQueueObject(row.id, row.audio_storage_key);
+    if (row.transcript_key) await this.deleteOrQueueObject(row.id, row.transcript_key);
+  }
+
+  /**
+   * Deletes an S3 object best-effort; if S3 fails, queues the key in
+   * `pending_storage_deletions` (migration 061) so RetentionCleanupService
+   * retries until the recording is actually removed. Never throws so the
+   * caller's DB mutation is never rolled back or reported as failed.
+   */
+  private async deleteOrQueueObject(reportId: string, storageKey: string): Promise<void> {
+    try {
+      await this.storage.deleteObject(storageKey);
+    } catch (e) {
+      const error = (e instanceof Error ? e.message : String(e)).slice(0, 500);
+      logger.warn('[DailyReportService] failed to delete storage object; queueing for retry', {
+        reportId,
+        error,
+      });
+      try {
+        await this.pool.query(
+          `INSERT INTO pending_storage_deletions (storage_key, attempts, last_error, last_tried_at)
+           VALUES ($1, 1, $2, CURRENT_TIMESTAMP)
+           ON CONFLICT (storage_key) DO NOTHING`,
+          [storageKey, error],
+        );
+      } catch (queueErr) {
+        // The DB row no longer references this key, so this log line is the last trace.
+        logger.error('[DailyReportService] could not queue undeleted storage object', {
+          reportId,
+          error: (queueErr instanceof Error ? queueErr.message : String(queueErr)).slice(0, 500),
+        });
+      }
+    }
   }
 
   private async findRow(userId: string, reportId: string): Promise<DailyReportRow> {
