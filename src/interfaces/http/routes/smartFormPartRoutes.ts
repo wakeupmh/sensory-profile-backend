@@ -4,6 +4,7 @@ import { SmartFormPartService } from '../../../application/services/SmartFormPar
 import { SmartFormPartController } from '../controllers/SmartFormPartController';
 import { accessLogService, domainRouter } from './domainRouter';
 import { requireConsent } from '../middleware/consentMiddleware';
+import { publicLinkLimiter } from '../middleware/rateLimiters';
 
 /** Mounts the routes; exported so tests can mount them with their own service. */
 export function buildSmartFormPartRouter(controller: SmartFormPartController): Router {
@@ -15,8 +16,8 @@ export function buildSmartFormPartRouter(controller: SmartFormPartController): R
   // `/public/:token` is PUBLIC (whoever opens the link has no session), so it
   // sits outside the domain chain, registered before it, as in aboutRoutes.
   const router = Router();
-  router.get('/public/:token', controller.getPublic);
-  router.post('/public/:token', controller.answerPublic);
+  router.get('/public/:token', publicLinkLimiter, controller.getPublic);
+  router.post('/public/:token', publicLinkLimiter, controller.answerPublic);
   router.use(secure);
   return router;
 }

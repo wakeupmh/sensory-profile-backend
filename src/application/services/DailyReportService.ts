@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { v7 as uuidv7 } from 'uuid';
 import { ConflictError, NotFoundError, ValidationError } from '../../infrastructure/utils/errors/CustomErrors';
 import { S3StorageService } from '../../infrastructure/storage/S3StorageService';
+import { deleteOrQueueObject } from '../../infrastructure/storage/deleteOrQueueObject';
 import {
   TranscriptionService,
   mimeToAudioExtension,
@@ -235,7 +236,10 @@ export class DailyReportService {
     // arquivos pela linha). Se o S3 falhar, enfileira em
     // pending_storage_deletions para nova tentativa sem impedir a gravação.
     for (const stale of previousKeys) {
-      await this.deleteOrQueueObject(id, stale);
+      await deleteOrQueueObject(this.pool, this.storage, stale, {
+        context: 'DailyReportService',
+        resourceId: id,
+      });
     }
 
     const uploadUrl = sizeBytes
@@ -435,39 +439,17 @@ export class DailyReportService {
     const scope = scopedWriteById('daily_reports', reportId, userId);
     const result = await this.pool.query(`DELETE FROM daily_reports WHERE ${scope.where}`, scope.params);
     if ((result.rowCount ?? 0) === 0) throw new NotFoundError('DailyReport', reportId);
-    if (row.audio_storage_key) await this.deleteOrQueueObject(row.id, row.audio_storage_key);
-    if (row.transcript_key) await this.deleteOrQueueObject(row.id, row.transcript_key);
-  }
-
-  /**
-   * Deletes an S3 object best-effort; if S3 fails, queues the key in
-   * `pending_storage_deletions` (migration 061) so RetentionCleanupService
-   * retries until the recording is actually removed. Never throws so the
-   * caller's DB mutation is never rolled back or reported as failed.
-   */
-  private async deleteOrQueueObject(reportId: string, storageKey: string): Promise<void> {
-    try {
-      await this.storage.deleteObject(storageKey);
-    } catch (e) {
-      const error = (e instanceof Error ? e.message : String(e)).slice(0, 500);
-      logger.warn('[DailyReportService] failed to delete storage object; queueing for retry', {
-        reportId,
-        error,
+    if (row.audio_storage_key) {
+      await deleteOrQueueObject(this.pool, this.storage, row.audio_storage_key, {
+        context: 'DailyReportService',
+        resourceId: row.id,
       });
-      try {
-        await this.pool.query(
-          `INSERT INTO pending_storage_deletions (storage_key, attempts, last_error, last_tried_at)
-           VALUES ($1, 1, $2, CURRENT_TIMESTAMP)
-           ON CONFLICT (storage_key) DO NOTHING`,
-          [storageKey, error],
-        );
-      } catch (queueErr) {
-        // The DB row no longer references this key, so this log line is the last trace.
-        logger.error('[DailyReportService] could not queue undeleted storage object', {
-          reportId,
-          error: (queueErr instanceof Error ? queueErr.message : String(queueErr)).slice(0, 500),
-        });
-      }
+    }
+    if (row.transcript_key) {
+      await deleteOrQueueObject(this.pool, this.storage, row.transcript_key, {
+        context: 'DailyReportService',
+        resourceId: row.id,
+      });
     }
   }
 

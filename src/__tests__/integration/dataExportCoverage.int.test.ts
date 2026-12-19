@@ -77,4 +77,16 @@ describe('DataExportService schema coverage (LGPD Art. 18 §1)', () => {
     expect(CHILD_LINKED_QUERIES.reportShares).not.toContain('SELECT *');
     expect(CHILD_LINKED_QUERIES.reportShares).not.toMatch(/\btoken\b/i);
   });
+
+  test('share and professional export queries never select invitation_token', () => {
+    for (const sql of [
+      CHILD_LINKED_QUERIES.childShares,
+      ACCOUNT_LEVEL_QUERIES.professionals,
+      ACCOUNT_LEVEL_QUERIES.caregiverSharesGranted,
+      ACCOUNT_LEVEL_QUERIES.caregiverSharesReceived,
+    ]) {
+      expect(sql).not.toContain('SELECT *');
+      expect(sql).not.toMatch(/\binvitation_token\b/i);
+    }
+  });
 });

@@ -56,6 +56,9 @@ function makePool(config: { selectRow?: Row | null; updatedRow?: Row; updateMiss
     if (sql.includes('UPDATE voice_notes')) {
       return Promise.resolve({ rows: config.updateMisses ? [] : [config.updatedRow ?? baseRow()] });
     }
+    if (sql.includes('INSERT INTO pending_storage_deletions')) {
+      return Promise.resolve({ rows: [], rowCount: 1 });
+    }
     throw new Error(`Unexpected query: ${sql}`);
   });
   return { pool: { query } as unknown as Pool, calls };
@@ -162,9 +165,9 @@ describe('VoiceNoteService', () => {
     expect(update?.params[0]).toBe('Dormiu mal; acordou três vezes.');
   });
 
-  test('a failed discard does not turn a good dictation into an error', async () => {
+  test('a failed discard does not turn a good dictation into an error and queues retry', async () => {
     const row = baseRow({ status: 'transcribing', transcribe_job_name: 'job-1', transcript_key: 'out.json' });
-    const { pool } = makePool({
+    const { pool, calls } = makePool({
       selectRow: row,
       updatedRow: baseRow({ status: 'ready', transcript: 'Dormiu mal, acordou três vezes.' }),
     });
@@ -176,10 +179,12 @@ describe('VoiceNoteService', () => {
     const service = new VoiceNoteService(pool, storage, transcription);
 
     const note = await service.get(USER, NOTE);
-    await flush();
 
     expect(note.status).toBe('ready');
     expect(note.transcript).toBe('Dormiu mal, acordou três vezes.');
+    const queued = calls.filter((c) => c.sql.includes('INSERT INTO pending_storage_deletions'));
+    expect(queued).toHaveLength(2);
+    expect(queued.map((c) => c.params[0])).toEqual(['voice-notes/user-1/n1/audio.webm', 'out.json']);
   });
 
   test('a failed job discards the audio and stores friendly Portuguese copy without leaking AWS English', async () => {

@@ -21,11 +21,14 @@
 
 import { LogAttachmentService } from 'application/services/LogAttachmentService';
 import { DailyLogService } from 'application/services/DailyLogService';
+import { DailyLogController } from 'interfaces/http/controllers/DailyLogController';
 import { DailyLog } from 'domain/entities/DailyLog';
 import { LogAttachment } from 'domain/entities/LogAttachment';
 import type { LogAttachmentRepository } from 'domain/repositories/LogAttachmentRepository';
 import type { S3StorageService } from 'infrastructure/storage/S3StorageService';
-import { NotFoundError } from 'infrastructure/utils/errors/CustomErrors';
+import { AuthorizationError, NotFoundError } from 'infrastructure/utils/errors/CustomErrors';
+import type { Pool } from 'pg';
+import type { Request, Response } from 'express';
 
 const USER_ID = 'user-001';
 const CHILD_ID = '018f4e8a-0000-7000-8000-aaaaaaaaaaaa';
@@ -90,15 +93,23 @@ function makeDailyLogService(logExists = true): DailyLogService {
   } as unknown as DailyLogService;
 }
 
+function makeDbPool() {
+  return {
+    query: jest.fn().mockResolvedValue({ rows: [], rowCount: 1 }),
+  } as unknown as Pick<Pool, 'query'>;
+}
+
 function makeService(opts: {
   repo?: Partial<LogAttachmentRepository>;
   storage?: Partial<S3StorageService>;
   logExists?: boolean;
+  dbPool?: Pick<Pool, 'query'>;
 } = {}): LogAttachmentService {
   return new LogAttachmentService(
     makeAttachmentRepo(opts.repo),
     makeDailyLogService(opts.logExists ?? true),
     makeStorage(opts.storage),
+    opts.dbPool ?? makeDbPool(),
   );
 }
 
@@ -218,12 +229,104 @@ describe('LogAttachmentService', () => {
     const dailyLogService = {
       getById: jest.fn().mockResolvedValue(memberLog),
     } as unknown as DailyLogService;
-    const service = new LogAttachmentService(repo, dailyLogService, makeStorage());
+    const service = new LogAttachmentService(repo, dailyLogService, makeStorage(), makeDbPool());
     const result = await service.requestUpload(LOG_ID, { mimeType: 'image/jpeg', sizeBytes: 1000 }, 'care-team-member-1');
     expect(result.uploadUrl).toBe(UPLOAD_URL);
     const saveArg = (repo.save as jest.Mock).mock.calls[0][0];
     expect(saveArg.storageKey).toMatch(
       new RegExp(`^log-attachments/${USER_ID}/${CHILD_ID}/${LOG_ID}/[0-9a-f-]+$`),
     );
+  });
+
+  test('removeAllForLog rejects care-team member on parent log without deleting S3 objects', async () => {
+    const storage = makeStorage();
+    const repo = makeAttachmentRepo({
+      findByLogId: jest.fn().mockResolvedValue([makeAttachment({ storageKey: 'parent-photo' })]),
+    });
+    const service = makeService({ repo, storage });
+
+    await expect(service.removeAllForLog(LOG_ID, 'care-team-member-1')).rejects.toThrow(AuthorizationError);
+    expect(storage.deleteObject).not.toHaveBeenCalled();
+  });
+
+  test('removeAllForLog queues failed S3 deletions in pending_storage_deletions without throwing', async () => {
+    const dbPool = makeDbPool();
+    const storage = makeStorage({
+      deleteObject: jest.fn().mockRejectedValue(new Error('S3 unavailable')),
+    });
+    const repo = makeAttachmentRepo({
+      findByLogId: jest.fn().mockResolvedValue([makeAttachment({ storageKey: 'key-fail' })]),
+    });
+    const service = makeService({ repo, storage, dbPool });
+
+    await expect(service.removeAllForLog(LOG_ID, USER_ID)).resolves.toBeUndefined();
+    expect(dbPool.query).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO pending_storage_deletions'),
+      ['key-fail', 'S3 unavailable'],
+    );
+  });
+
+  test('DailyLogController.remove denies care-team member and never touches DB delete or S3', async () => {
+    const storage = makeStorage();
+    const dailyLogService = makeDailyLogService();
+    (dailyLogService as unknown as { remove: jest.Mock }).remove = jest.fn().mockResolvedValue(undefined);
+    const attachmentService = new LogAttachmentService(
+      makeAttachmentRepo(),
+      dailyLogService,
+      storage,
+      makeDbPool(),
+    );
+    const controller = new DailyLogController(dailyLogService, attachmentService);
+    const req = { params: { id: LOG_ID }, userId: 'care-team-member-1' } as unknown as Request;
+    const res = { status: jest.fn().mockReturnThis(), send: jest.fn() } as unknown as Response;
+    const next = jest.fn();
+
+    controller.remove(req, res, next);
+    await new Promise((r) => setImmediate(r));
+
+    expect(next).toHaveBeenCalledWith(expect.any(AuthorizationError));
+    expect((dailyLogService as unknown as { remove: jest.Mock }).remove).not.toHaveBeenCalled();
+    expect(storage.deleteObject).not.toHaveBeenCalled();
+  });
+
+  test('DailyLogController.remove deletes DB row before deleting S3 objects and skips S3 if DB delete fails', async () => {
+    const callOrder: string[] = [];
+    const storage = makeStorage({
+      deleteObject: jest.fn().mockImplementation(async () => {
+        callOrder.push('s3');
+      }),
+    });
+    const dbRemove = jest.fn().mockImplementation(async () => {
+      callOrder.push('db');
+    });
+    const dailyLogService = makeDailyLogService();
+    (dailyLogService as unknown as { remove: jest.Mock }).remove = dbRemove;
+    const attachmentService = new LogAttachmentService(
+      makeAttachmentRepo({
+        findByLogId: jest.fn().mockResolvedValue([makeAttachment({ storageKey: 'key-1' })]),
+      }),
+      dailyLogService,
+      storage,
+      makeDbPool(),
+    );
+    const controller = new DailyLogController(dailyLogService, attachmentService);
+    const req = { params: { id: LOG_ID }, userId: USER_ID } as unknown as Request;
+    const res = { status: jest.fn().mockReturnThis(), send: jest.fn() } as unknown as Response;
+    const next = jest.fn();
+
+    controller.remove(req, res, next);
+    await new Promise((r) => setImmediate(r));
+
+    expect(next).not.toHaveBeenCalled();
+    expect(callOrder).toEqual(['db', 's3']);
+    expect(res.status).toHaveBeenCalledWith(204);
+
+    // If DB delete fails, S3 must never be called
+    (storage.deleteObject as jest.Mock).mockClear();
+    dbRemove.mockRejectedValueOnce(new NotFoundError('Registro diário não encontrado', LOG_ID));
+    controller.remove(req, res, next);
+    await new Promise((r) => setImmediate(r));
+    expect(next).toHaveBeenCalledWith(expect.any(NotFoundError));
+    expect(storage.deleteObject).not.toHaveBeenCalled();
   });
 });

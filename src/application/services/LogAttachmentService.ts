@@ -1,10 +1,13 @@
+import { Pool } from 'pg';
 import { v7 as uuidv7 } from 'uuid';
 import { DailyLog } from '../../domain/entities/DailyLog';
 import { LogAttachment } from '../../domain/entities/LogAttachment';
 import { LogAttachmentRepository } from '../../domain/repositories/LogAttachmentRepository';
 import { S3StorageService } from '../../infrastructure/storage/S3StorageService';
+import { deleteOrQueueObject } from '../../infrastructure/storage/deleteOrQueueObject';
 import { DailyLogService } from './DailyLogService';
 import { AuthorizationError, NotFoundError } from '../../infrastructure/utils/errors/CustomErrors';
+import pool from '../../infrastructure/database/connection';
 import { currentScope } from '../../infrastructure/database/requestScope';
 
 export interface RequestAttachmentUploadPayload {
@@ -37,6 +40,7 @@ export class LogAttachmentService {
     private readonly repo: LogAttachmentRepository,
     private readonly dailyLogService: DailyLogService,
     private readonly storage: S3StorageService,
+    private readonly dbPool: Pick<Pool, 'query'> = pool,
   ) {}
 
   private assertCanWriteLog(log: DailyLog, userId: string): void {
@@ -97,17 +101,41 @@ export class LogAttachmentService {
   }
 
   /**
-   * Deletes every attachment's S3 object ahead of the log row itself being
-   * deleted. The DB rows are cleaned up for free by log_attachments'
-   * ON DELETE CASCADE — this only handles the S3 side, which cascade can't
-   * reach. Runs before the log delete (not after) so the storage keys are
-   * still available to retry from if an S3 delete fails partway through;
-   * S3 DeleteObject is idempotent for already-removed keys, so re-running
-   * this after a partial failure is safe.
+   * Lists storage keys for a log only if the caller is allowed to mutate it
+   * (owner or author). Used by DailyLogController.remove so attachment keys
+   * are collected before the DB row cascades them away, while actual S3
+   * deletion waits until after the DB delete succeeds.
+   */
+  async listKeysForWritableLog(logId: string, userId: string): Promise<string[]> {
+    const log = await this.dailyLogService.getById(logId, userId);
+    this.assertCanWriteLog(log, userId);
+    const attachments = await this.repo.findByLogId(logId);
+    return attachments.map((a) => a.getStorageKey());
+  }
+
+  /**
+   * Deletes attachment S3 objects best-effort via `pending_storage_deletions`
+   * retry queue fallback. Intended to run strictly after the DB delete commits.
+   */
+  async deleteStorageObjects(logId: string, storageKeys: string[]): Promise<void> {
+    await Promise.all(
+      storageKeys.map((key) =>
+        deleteOrQueueObject(this.dbPool, this.storage, key, {
+          context: 'LogAttachmentService',
+          resourceId: logId,
+        }),
+      ),
+    );
+  }
+
+  /**
+   * Deletes every attachment's S3 object for a log after verifying write
+   * permission (`assertCanWriteLog`). Routes failures through
+   * `pending_storage_deletions` via `deleteOrQueueObject`.
    */
   async removeAllForLog(logId: string, userId: string): Promise<void> {
-    const attachments = await this.listForLog(logId, userId);
-    await Promise.all(attachments.map((a) => this.storage.deleteObject(a.getStorageKey())));
+    const storageKeys = await this.listKeysForWritableLog(logId, userId);
+    await this.deleteStorageObjects(logId, storageKeys);
   }
 
   async remove(logId: string, attachmentId: string, userId: string): Promise<void> {
@@ -120,7 +148,10 @@ export class LogAttachmentService {
     }
 
     await this.repo.delete(attachmentId);
-    await this.storage.deleteObject(attachment.getStorageKey());
+    await deleteOrQueueObject(this.dbPool, this.storage, attachment.getStorageKey(), {
+      context: 'LogAttachmentService',
+      resourceId: logId,
+    });
   }
 
   private async attachUrls(attachments: LogAttachment[]): Promise<AttachmentWithUrl[]> {
