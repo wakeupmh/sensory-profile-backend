@@ -25,6 +25,7 @@ function makePool(accessLogsDeleted = 0, reminderNotificationsDeleted = 0) {
     if (sql.includes('FROM reminder_notifications')) return Promise.resolve({ rows: [], rowCount: reminderNotificationsDeleted });
     if (sql.includes('FROM daily_reports')) return Promise.resolve({ rows: [], rowCount: 0 });
     if (sql.includes('FROM voice_notes')) return Promise.resolve({ rows: [], rowCount: 0 });
+    if (sql.includes('FROM handoff_bottles')) return Promise.resolve({ rows: [], rowCount: 0 });
     if (sql.includes('pending_storage_deletions')) return Promise.resolve({ rows: [], rowCount: 0 });
     throw new Error(`Unexpected query: ${sql}`);
   });
@@ -103,7 +104,7 @@ describe('RetentionCleanupService', () => {
 
     const result = await service.run();
 
-    expect(result).toEqual({ accessLogsDeleted: 42, reminderNotificationsDeleted: 7, dailyReportAudiosExpired: 0, voiceNotesDeleted: 0, pendingStorageDeleted: 0 });
+    expect(result).toEqual({ accessLogsDeleted: 42, reminderNotificationsDeleted: 7, dailyReportAudiosExpired: 0, voiceNotesDeleted: 0, handoffBottlesDeleted: 0, pendingStorageDeleted: 0 });
   });
 });
 
@@ -117,6 +118,7 @@ describe('RetentionCleanupService — daily report audio expiry', () => {
       if (sql.includes('FROM voice_notes')) return Promise.resolve({ rows: [], rowCount: 0 });
       if (sql.includes('SELECT id, audio_storage_key')) return Promise.resolve({ rows, rowCount: rows.length });
       if (sql.includes('UPDATE daily_reports')) return Promise.resolve({ rows: [], rowCount: 1 });
+      if (sql.includes('FROM handoff_bottles')) return Promise.resolve({ rows: [], rowCount: 0 });
       if (sql.includes('pending_storage_deletions')) return Promise.resolve({ rows: [], rowCount: 0 });
       throw new Error(`Unexpected query: ${sql}`);
     });
@@ -176,6 +178,7 @@ describe('RetentionCleanupService — voice note cleanup', () => {
       if (sql.includes('FROM daily_reports')) return Promise.resolve({ rows: [], rowCount: 0 });
       if (sql.includes('DELETE FROM voice_notes')) return Promise.resolve({ rows: [], rowCount: rows.length });
       if (sql.includes('FROM voice_notes')) return Promise.resolve({ rows, rowCount: rows.length });
+      if (sql.includes('FROM handoff_bottles')) return Promise.resolve({ rows: [], rowCount: 0 });
       if (sql.includes('pending_storage_deletions')) return Promise.resolve({ rows: [], rowCount: 0 });
       throw new Error(`Unexpected query: ${sql}`);
     });

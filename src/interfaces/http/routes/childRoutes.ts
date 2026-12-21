@@ -17,6 +17,7 @@ import { MomentsService } from '../../../application/services/MomentsService';
 import { registerNoticedRoutes } from './noticedRoutes';
 import { NoticedService } from '../../../application/services/NoticedService';
 import { registerHandoffRoutes } from './handoffRoutes';
+import { registerHandoffBottleRoutes } from './handoffBottleRoutes';
 import { registerMedicationDoseRoutes } from './medicationDoseRoutes';
 import { MedicationDoseService } from '../../../application/services/MedicationDoseService';
 import { CareHandoffService } from '../../../application/services/CareHandoffService';
@@ -83,6 +84,7 @@ registerPatternRoutes(router, new PatternService(pool));
 registerMomentsRoutes(router, new MomentsService(pool));
 registerNoticedRoutes(router, new NoticedService(pool));
 registerHandoffRoutes(router, new CareHandoffService(new PgCareHandoffRepository(), pool));
+registerHandoffBottleRoutes(router);
 registerMedicationDoseRoutes(router, new MedicationDoseService(pool));
 router.get(
   '/:childId/export',

@@ -60,6 +60,8 @@ const ACCOUNT_SCOPED_DELETES = [
   `DELETE FROM push_subscriptions WHERE user_id = $1`,
   // "E você, como está hoje?": o check-in privado do próprio cuidador.
   `DELETE FROM caregiver_checkins WHERE user_id = $1`,
+  // "Garrafa ao mar": os momentos que a pessoa guardou para si.
+  `DELETE FROM carer_bottles WHERE user_id = $1`,
   // "Já vi" dos momentos: é do visualizador, não da criança.
   `DELETE FROM moment_seen WHERE user_id = $1`,
   // Contatos cadastrados pelo usuário: guardam nome/telefone/e-mail de
@@ -83,6 +85,8 @@ const ACCOUNT_SCOPED_DELETES = [
   `DELETE FROM goal_comments WHERE author_user_id = $1`,
   // "Passar o turno" escritos por esta pessoa: trazem o nome dela na linha.
   `DELETE FROM care_handoffs WHERE author_user_id = $1`,
+  // Garrafas de turno que esta pessoa mandou: o link para de abrir.
+  `DELETE FROM handoff_bottles WHERE author_user_id = $1`,
   // Link do calendário (.ics): o token dá leitura da agenda das crianças.
   `DELETE FROM calendar_feeds WHERE user_id = $1`,
   // Por último: as tabelas acima podem ser lidas por triggers/FKs antes disto.

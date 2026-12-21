@@ -60,10 +60,11 @@ const REPOS_AUTHORIZED_BY_ANOTHER_COLUMN = new Set([
 
 /**
  * Serviços que escrevem SQL direto e cuja tabela NÃO tem `child_id`
- * (`caregivers`, `examiners`, `voice_notes`) — não há o que restringir ali.
+ * (`caregivers`, `examiners`, `voice_notes`, `carer_bottles`) — não há o que restringir ali.
  */
 const SERVICES_WITHOUT_CHILD_SCOPE = new Set([
   'CaregiverService.ts',
+  'CarerBottleService.ts',
   'ExaminerService.ts',
   'VoiceNoteService.ts',
 ]);
@@ -122,6 +123,11 @@ const USER_PRIVATE_TABLES = new Map([
     // criança e é privado: nem profissional, nem cuidador delegado, nem
     // relatório ou compartilhamento lê. Chaveado só por user_id do chamador.
     'check-in privado do cuidador: chaveado pelo próprio user_id, nunca por criança',
+  ],
+  [
+    'carer_bottles',
+    // "Garrafa ao mar": o que a pessoa guardou para si. Mesma regra.
+    'momentos privados do cuidador: chaveados pelo próprio user_id, nunca por criança',
   ],
 ]);
 

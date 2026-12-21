@@ -4,6 +4,7 @@ import type { Pool, PoolClient } from 'pg';
 import { ConflictError, GoneError, NotFoundError, ValidationError } from '../../infrastructure/utils/errors/CustomErrors';
 import { currentScope } from '../../infrastructure/database/requestScope';
 import { resolveChildOwner } from './childAccess';
+import type { Notifier } from './PushNotifier';
 import type { SmartFormField, SmartFormSchema } from '../../domain/entities/SmartFormTemplate';
 
 /** A link lives two weeks: long enough for a school, short enough to forget safely. */
@@ -63,6 +64,7 @@ interface PartRow {
   id: string;
   submission_id: string;
   child_id: string;
+  author_user_id: string | null;
   recipient_label: string;
   questions: PartQuestion[];
   answers: Record<string, PartAnswer> | null;
@@ -87,6 +89,7 @@ export class SmartFormPartService {
   constructor(
     private readonly pool: Pick<Pool, 'query' | 'connect'>,
     private readonly now: () => Date = () => new Date(),
+    private readonly notifier: Notifier | null = null,
   ) {}
 
   private actor(userId: string): string {
@@ -227,7 +230,7 @@ export class SmartFormPartService {
   private async loadByToken(db: Pick<Pool | PoolClient, 'query'>, token: string, lock = false): Promise<PartRow & { title: string }> {
     if (!TOKEN_RE.test(token)) throw new NotFoundError('Pedido');
     const { rows } = await db.query<PartRow & { title: string }>(
-      `SELECT p.id, p.submission_id, p.child_id, p.recipient_label, p.questions, p.answers, p.answered_at,
+      `SELECT p.id, p.submission_id, p.child_id, p.author_user_id, p.recipient_label, p.questions, p.answers, p.answered_at,
               p.expires_at, p.created_at, s.title
          FROM smart_form_parts p
          JOIN smart_form_submissions s ON s.id = p.submission_id
@@ -305,6 +308,8 @@ export class SmartFormPartService {
     if (typeof raw !== 'object' || Array.isArray(raw)) throw new ValidationError('Respostas inválidas');
 
     const client = await this.pool.connect();
+    let authorId: string | null = null;
+    let answered = 0;
     try {
       await client.query('BEGIN');
       const part = await this.loadByToken(client, token, true);
@@ -344,12 +349,22 @@ export class SmartFormPartService {
         );
       }
       await client.query('COMMIT');
-      return { answered: Object.keys(answers).length };
+      authorId = part.author_user_id;
+      answered = Object.keys(answers).length;
     } catch (err) {
       await client.query('ROLLBACK');
       throw err;
     } finally {
       client.release();
     }
+    // Fora da transação e com a conexão devolvida: o aviso fala com a rede.
+    if (authorId) {
+      await this.notifier?.notify(authorId, {
+        title: 'Vela',
+        body: 'Chegou uma resposta para um formulário.',
+        url: '/dashboard',
+      });
+    }
+    return { answered };
   }
 }

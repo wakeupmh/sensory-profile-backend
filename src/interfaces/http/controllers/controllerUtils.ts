@@ -50,3 +50,14 @@ export function requireOwnUserId(req: Request): string {
   if (!req.userId) throw new AuthenticationError();
   return req.userId;
 }
+
+/**
+ * Deliberately reads `req.userId`, NOT `requireUserId`: under caregiver
+ * delegation `requireUserId` returns the child's OWNER, and what a
+ * carer keeps for themselves (check-ins, bottles, replies) must never be
+ * reachable by anyone acting on their behalf.
+ */
+export function ownUserId(req: Request): string {
+  if (!req.userId) throw new AuthenticationError();
+  return req.userId;
+}

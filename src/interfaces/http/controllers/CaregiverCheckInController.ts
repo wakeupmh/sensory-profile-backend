@@ -1,20 +1,10 @@
 import { Request, Response } from 'express';
 import { asyncHandler } from '../../../infrastructure/utils/errors/ErrorHandler';
-import { AuthenticationError, NotFoundError } from '../../../infrastructure/utils/errors/CustomErrors';
+import { NotFoundError } from '../../../infrastructure/utils/errors/CustomErrors';
 import { CaregiverCheckInService } from '../../../application/services/CaregiverCheckInService';
-import { UUID_REGEX } from './controllerUtils';
+import { ownUserId, UUID_REGEX } from './controllerUtils';
 import { jsonResponse } from '../utils/response';
 import { CaregiverCheckIn } from '../../../domain/entities/CaregiverCheckIn';
-
-/**
- * Deliberately reads `req.userId`, NOT `requireUserId`: under caregiver
- * delegation `requireUserId` returns the child's OWNER, and a carer's
- * check-in must never be reachable by anyone acting on their behalf.
- */
-function ownUserId(req: Request): string {
-  if (!req.userId) throw new AuthenticationError();
-  return req.userId;
-}
 
 export class CaregiverCheckInController {
   constructor(private readonly service: CaregiverCheckInService) {}
