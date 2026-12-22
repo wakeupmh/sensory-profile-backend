@@ -22,6 +22,12 @@ describe('buildRecordDigest', () => {
     expect(text).toContain('intensidade 4/5');
   });
 
+  test('meals told in one tap are counted, with no food named', () => {
+    const at = '2026-12-16T15:00:00Z';
+    const text = buildRecordDigest({ ...empty, totalLogs: 3, logs: [log('food', at, { amount: 1 }), log('food', at, { amount: 1 }), log('food', at, { amount: 3 })] });
+    expect(text).toContain('comeu bem 1, comeu pouco 0, recusou 2');
+  });
+
   test('mood is a level per week, not a count', () => {
     const text = buildRecordDigest({
       ...empty,

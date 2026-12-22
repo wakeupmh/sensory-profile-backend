@@ -12,6 +12,29 @@ export interface ChildProfileStats {
   educationPlanCount: number;
 }
 
+/** Quanto a criança já tem em cada lugar, desde sempre: a tela dela só mostra o que tem conteúdo. */
+const SHELF_COUNTS = {
+  logs: `daily_logs`,
+  assessments: `sensory_assessments`,
+  medications: `medications WHERE active`,
+  conditions: `comorbidities`,
+  appointments: `medical_appointments`,
+  therapySessions: `therapy_sessions`,
+  educationPlans: `education_plans`,
+  schoolMessages: `school_communications`,
+  goals: `goals WHERE status = 'active'`,
+  learnings: `learnings WHERE status = 'active'`,
+  milestones: `developmental_milestones WHERE status = 'achieved'`,
+  documents: `documents`,
+  forms: `smart_form_submissions`,
+} as const;
+
+export type ChildShelf = Record<keyof typeof SHELF_COUNTS, number>;
+
+const SHELF_SQL = `SELECT ${Object.entries(SHELF_COUNTS)
+  .map(([key, from]) => `(SELECT COUNT(*)::int FROM ${from}${from.includes(' WHERE ') ? ' AND' : ' WHERE'} user_id = $1 AND child_id = $2) AS "${key}"`)
+  .join(', ')}`;
+
 export interface ChildProfileResult {
   child: {
     id: string;
@@ -23,6 +46,7 @@ export interface ChildProfileResult {
     createdAt: string;
   };
   stats: ChildProfileStats;
+  shelf: ChildShelf;
 }
 
 export interface TimelineEvent {
@@ -66,6 +90,7 @@ export class ChildProfileService {
       medicationResult,
       milestoneResult,
       educationResult,
+      shelfResult,
     ] = await Promise.all([
       this.pool.query(
         `SELECT COUNT(*)::int AS cnt FROM sensory_assessments WHERE user_id = $1 AND child_id = $2`,
@@ -91,6 +116,7 @@ export class ChildProfileService {
         `SELECT COUNT(*)::int AS cnt FROM education_plans WHERE user_id = $1 AND child_id = $2`,
         [userId, childId],
       ),
+      this.pool.query(SHELF_SQL, [userId, childId]),
     ]);
 
     return {
@@ -111,6 +137,9 @@ export class ChildProfileService {
         achievedMilestoneCount: Number(milestoneResult.rows[0]?.cnt ?? 0),
         educationPlanCount: Number(educationResult.rows[0]?.cnt ?? 0),
       },
+      shelf: Object.fromEntries(
+        Object.keys(SHELF_COUNTS).map((key) => [key, Number(shelfResult.rows[0]?.[key] ?? 0)]),
+      ) as ChildShelf,
     };
   }
 

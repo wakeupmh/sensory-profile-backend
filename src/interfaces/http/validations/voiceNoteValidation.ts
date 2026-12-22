@@ -39,4 +39,6 @@ export const polishTranscriptSchema = z.object({
 export const sortSpeechSchema = z.object({
   text: z.string().trim().min(2).max(SPEECH_MAX_CHARS),
   today: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  /** O app sabe mostrar uma dose para confirmar. */
+  doses: z.boolean().optional(),
 });
