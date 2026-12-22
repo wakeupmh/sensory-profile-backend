@@ -86,6 +86,13 @@ export const transcriptPolishLimiter = perUserLimiter({
   message: 'Muitos ditados seguidos. Tente novamente em uma hora.',
 });
 
+export const speechSortLimiter = perUserLimiter({
+  name: 'speech-sort',
+  windowMs: HOUR,
+  max: 60,
+  message: 'Muitas falas seguidas. Tente novamente em uma hora.',
+});
+
 export const transcriptionLimiter = perUserLimiter({
   name: 'transcription',
   windowMs: HOUR,
