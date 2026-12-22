@@ -35,7 +35,7 @@ export const polishTranscriptSchema = z.object({
   text: z.string().trim().min(1).max(MAX_POLISH_CHARS),
 });
 
-/** "Só fala": a fala inteira e o dia no aparelho de quem falou. */
+/** "Conta pra Vela": a fala inteira e o dia no aparelho de quem falou. */
 export const sortSpeechSchema = z.object({
   text: z.string().trim().min(2).max(SPEECH_MAX_CHARS),
   today: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),

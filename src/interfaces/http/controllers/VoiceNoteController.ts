@@ -47,7 +47,7 @@ export class VoiceNoteController {
   });
 
   /**
-   * "Só fala": separa a fala em itens para a pessoa conferir. Não grava nada e
+   * "Conta pra Vela": separa a fala em itens para a pessoa conferir. Não grava nada e
    * não recebe a criança: quem guarda é a tela, item por item, depois do sim.
    */
   sort = asyncHandler(async (req: Request, res: Response): Promise<void> => {

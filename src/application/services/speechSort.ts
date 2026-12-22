@@ -12,7 +12,7 @@ import { addDays } from '../../infrastructure/utils/date';
 import type { LogType } from '../../domain/entities/DailyLog';
 
 /**
- * "Só fala": uma fala solta vira uma lista de coisas para guardar.
+ * "Conta pra Vela": uma fala solta vira uma lista de coisas para guardar.
  *
  * Nada é gravado aqui; a pessoa confere cada item antes. Duas garantias não
  * dependem do modelo:
