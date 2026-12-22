@@ -47,6 +47,11 @@ export class PgPushSubscriptionRepository implements PushSubscriptionRepository 
     await pool.query(`DELETE FROM push_subscriptions WHERE id = $1`, [id]);
   }
 
+  async findByUser(userId: string): Promise<PushSubscription[]> {
+    const result = await pool.query(`SELECT * FROM push_subscriptions WHERE user_id = $1`, [userId]);
+    return result.rows.map((row) => this.mapRow(row));
+  }
+
   async findAll(): Promise<PushSubscription[]> {
     const result = await pool.query(`SELECT * FROM push_subscriptions`);
     return result.rows.map((row) => this.mapRow(row));

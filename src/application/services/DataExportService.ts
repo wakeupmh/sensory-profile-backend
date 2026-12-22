@@ -102,6 +102,10 @@ export const CHILD_LINKED_QUERIES = {
   // "Passar o turno": o resumo e o recado de cada troca. `author_name` é o
   // nome que a pessoa tinha na equipe; sai junto com o registro.
   careHandoffs: `SELECT * FROM care_handoffs WHERE user_id = $1 AND child_id = $2 ORDER BY created_at`,
+  // "Garrafa do turno": o que foi por link e o que voltou, sem o hash do token.
+  handoffBottles: `SELECT id, user_id, child_id, handoff_id, author_user_id, recipient_label, lines, note, reply,
+            replied_at, seen_at, expires_at, created_at
+     FROM handoff_bottles WHERE user_id = $1 AND child_id = $2 ORDER BY created_at`,
   // "Dei agora": cada dose dada, com a hora.
   medicationDoses: `SELECT * FROM medication_doses WHERE user_id = $1 AND child_id = $2 ORDER BY given_at`,
   // "Negativas do plano": cada uma com o protocolo, o motivo e o estado do recurso.
@@ -155,6 +159,8 @@ export const ACCOUNT_LEVEL_QUERIES = {
   momentSeen: `SELECT child_id, moment_key, seen_at FROM moment_seen WHERE user_id = $1 ORDER BY seen_at`,
   // Check-ins do próprio cuidador: privados, mas são dados do titular.
   caregiverCheckins: `SELECT id, level, note, created_at FROM caregiver_checkins WHERE user_id = $1 ORDER BY created_at`,
+  // "Garrafa ao mar": os momentos que o titular guardou para si.
+  carerBottles: `SELECT id, body, opened_at, created_at FROM carer_bottles WHERE user_id = $1 ORDER BY created_at`,
   // Ditados avulsos ainda não expirados. As chaves de S3 ficam de fora pelo
   // mesmo motivo do relato do dia: referência interna, não conteúdo do titular.
   voiceNotes: `SELECT id, status, transcript, error, created_at, updated_at

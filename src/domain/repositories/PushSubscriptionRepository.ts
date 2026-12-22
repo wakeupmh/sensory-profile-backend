@@ -8,4 +8,5 @@ export interface PushSubscriptionRepository {
   /** Used by the digest job to drop subscriptions the push service reports as gone (404/410), regardless of owner. */
   deleteById(id: string): Promise<void>;
   findAll(): Promise<PushSubscription[]>;
+  findByUser(userId: string): Promise<PushSubscription[]>;
 }

@@ -4,6 +4,7 @@ import { SmartFormPartService } from '../../../application/services/SmartFormPar
 import { SmartFormPartController } from '../controllers/SmartFormPartController';
 import { accessLogService, domainRouter } from './domainRouter';
 import { requireConsent } from '../middleware/consentMiddleware';
+import { pushNotifier } from './notifier';
 import { publicLinkLimiter } from '../middleware/rateLimiters';
 
 /** Mounts the routes; exported so tests can mount them with their own service. */
@@ -22,4 +23,4 @@ export function buildSmartFormPartRouter(controller: SmartFormPartController): R
   return router;
 }
 
-export default buildSmartFormPartRouter(new SmartFormPartController(new SmartFormPartService(pool), accessLogService));
+export default buildSmartFormPartRouter(new SmartFormPartController(new SmartFormPartService(pool, undefined, pushNotifier), accessLogService));

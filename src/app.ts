@@ -40,6 +40,9 @@ import smartFormPartRoutes from './interfaces/http/routes/smartFormPartRoutes';
 import notificationPreferencesRoutes from './interfaces/http/routes/notificationPreferencesRoutes';
 import pushSubscriptionRoutes from './interfaces/http/routes/pushSubscriptionRoutes';
 import caregiverCheckInRoutes from './interfaces/http/routes/caregiverCheckInRoutes';
+import carerBottleRoutes from './interfaces/http/routes/carerBottleRoutes';
+import repliesRoutes from './interfaces/http/routes/repliesRoutes';
+import { publicHandoffBottleRoutes } from './interfaces/http/routes/handoffBottleRoutes';
 import reminderDigestRoutes from './interfaces/http/routes/reminderDigestRoutes';
 import retentionCleanupRoutes from './interfaces/http/routes/retentionCleanupRoutes';
 import searchRoutes from './interfaces/http/routes/searchRoutes';
@@ -180,6 +183,9 @@ export function createApp(dbPool: Pool = pool): express.Express {
   app.use('/api/system/retention-cleanup', retentionCleanupRoutes);
   app.use('/api/search', searchRoutes);
   app.use('/api/me/checkins', caregiverCheckInRoutes);
+  app.use('/api/me/bottles', carerBottleRoutes);
+  app.use('/api/me/replies', repliesRoutes);
+  app.use('/api/handoff-bottles', publicHandoffBottleRoutes);
   app.use('/api/calendar-feed', calendarFeedApiRouter);
   // Público (sem sessão): o link .ics que o app de calendário assina.
   app.use('/calendar', publicCalendarRouter);

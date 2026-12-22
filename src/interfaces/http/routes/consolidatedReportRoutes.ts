@@ -5,6 +5,7 @@ import { PgAiSummaryRepository } from '../../../infrastructure/repositories/PgAi
 import { ConsolidatedReportService } from '../../../application/services/ConsolidatedReportService';
 import { ReportShareService } from '../../../application/services/ReportShareService';
 import { AISummaryService } from '../../../application/services/AISummaryService';
+import { RecordDigestService } from '../../../application/services/recordDigest';
 import { AiSummaryHistoryService } from '../../../application/services/AiSummaryHistoryService';
 import { AiResponseCache } from '../../../infrastructure/ai/AiResponseCache';
 import { ConsolidatedReportController } from '../controllers/ConsolidatedReportController';
@@ -17,7 +18,7 @@ import { requireConsent } from '../middleware/consentMiddleware';
 const reportShareRepo = new PgReportShareRepository();
 const consolidatedService = new ConsolidatedReportService(pool);
 const shareService = new ReportShareService(reportShareRepo, consolidatedService, pool);
-const aiService = new AISummaryService(consolidatedService, undefined, new AiResponseCache(pool));
+const aiService = new AISummaryService(consolidatedService, undefined, new AiResponseCache(pool), new RecordDigestService(pool));
 const controller = new ConsolidatedReportController(consolidatedService, shareService, aiService, accessLogService);
 
 const aiSummaryRepo = new PgAiSummaryRepository();

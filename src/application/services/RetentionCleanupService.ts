@@ -13,6 +13,8 @@ export interface RetentionCleanupResult {
   reminderNotificationsDeleted: number;
   dailyReportAudiosExpired: number;
   voiceNotesDeleted: number;
+  /** Garrafas de turno: links vencidos há mais de um mês. */
+  handoffBottlesDeleted: number;
   /** Files an erasure could not delete at the time, deleted now. */
   pendingStorageDeleted: number;
 }
@@ -63,6 +65,8 @@ export class RetentionCleanupService {
       reminderNotificationsDeleted: reminderNotificationsResult.rowCount ?? 0,
       dailyReportAudiosExpired: await this.expireDailyReportAudio(),
       voiceNotesDeleted: await this.deleteExpiredVoiceNotes(),
+      handoffBottlesDeleted:
+        (await this.pool.query(`DELETE FROM handoff_bottles WHERE expires_at < NOW() - INTERVAL '30 days'`)).rowCount ?? 0,
       pendingStorageDeleted: await this.retryPendingStorageDeletions(),
     };
   }
