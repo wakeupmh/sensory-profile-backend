@@ -124,7 +124,14 @@ Sem esses secrets os workflows falham de propósito, com uma mensagem explicando
 | `.github/workflows/reminder-digest.yml` | diariamente, ~12:00 UTC (~09:00 em horário de Brasília) | `POST /api/system/reminder-digest` — sem isso, ninguém recebe e-mail de lembrete mesmo com a preferência ativada no app |
 | `.github/workflows/retention-cleanup.yml` | semanalmente, domingo ~06:23 UTC | `POST /api/system/retention-cleanup` — apaga logs de acesso, histórico de notificações e ditados vencidos, e expira os áudios dos relatos falados (ver "Retenção de dados" abaixo) |
 
-Qualquer um deles também pode ser disparado manualmente pela aba Actions (`Run workflow`).
+O GitHub Actions atrasa agendamentos em horas, então os lembretes não dependem dele: `infra/scheduler.tf` usa o EventBridge para chamar, na hora certa, os mesmos endpoints.
+
+| Regra | Quando | O que faz |
+| --- | --- | --- |
+| `<name>-timed-reminders` | a cada minuto | `POST /api/system/reminder-digest/timed`: avisa os lembretes **com hora** (`reminders.has_time`) que acabaram de vencer |
+| `<name>-reminder-digest` | 11:00 UTC (08:00 em Brasília) | o resumo diário; o workflow acima vira reserva e não reenvia nada |
+
+Qualquer workflow também pode ser disparado manualmente pela aba Actions (`Run workflow`).
 
 O workflow do digest não considera sucesso apenas o HTTP 200: falhas de envio são capturadas por usuário e viram só contadores na resposta, então o job também os inspeciona — caso contrário ficaria verde todo dia com o SES mal configurado e ninguém recebendo nada. `emailsFailed > 0` derruba o job (indica problema de configuração/SES). `pushFailed > 0` apenas emite um aviso: esse contador também sobe no caso rotineiro de o usuário ter revogado a permissão ou desinstalado o navegador — a inscrição morta é apagada automaticamente e o próprio serviço se corrige na execução seguinte.
 

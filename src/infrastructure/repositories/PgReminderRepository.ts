@@ -6,6 +6,7 @@ import {
   ReminderUpdateInput,
   ReminderFilters,
   AssignedReminder,
+  DueTimedReminder,
   DueRange,
 } from '../../domain/repositories/ReminderRepository';
 import { col, ColumnsFor, defineTable, read } from './defineTable';
@@ -19,6 +20,7 @@ const TABLE = defineTable({
     childId: col.immutable('child_id', read.text),
     title: col.required('title', read.text),
     dueAt: col.required('due_at', read.timestamp),
+    hasTime: col.required('has_time', read.boolean, { insertDefault: false }),
     status: col.required('status', read.raw<ReminderStatus>(), { insertDefault: 'pending' }),
     // O lembrete aponta para o registro que o originou e não muda de alvo:
     // `ReminderUpdateInput` não tem os dois campos.
@@ -96,6 +98,26 @@ export class PgReminderRepository implements ReminderRepository {
       reminder: this.toEntity(row),
       childFirstName: (row.child_first_name as string | null) ?? null,
     }));
+  }
+
+  async findTimedDue(from: Date, to: Date): Promise<DueTimedReminder[]> {
+    const result = await pool.query(
+      // O responsável é avisado enquanto ainda cuida da criança; senão, o dono.
+      `SELECT r.*, CASE WHEN EXISTS (
+                SELECT 1 FROM caregiver_shares cs
+                 WHERE cs.child_id = r.child_id AND cs.caregiver_user_id = r.assignee_user_id
+                   AND cs.accepted_at IS NOT NULL)
+              THEN r.assignee_user_id ELSE r.user_id END AS notify_user_id
+         FROM reminders r
+        WHERE r.status = 'pending' AND r.has_time AND r.due_at BETWEEN $1 AND $2
+        ORDER BY r.due_at ASC`,
+      [from, to],
+    );
+    return result.rows.map((row) => ({ reminder: this.toEntity(row), notifyUserId: row.notify_user_id as string }));
+  }
+
+  async forgetNotices(id: string): Promise<void> {
+    await pool.query(`DELETE FROM reminder_notifications WHERE reminder_key = $1`, [`custom:custom:${id}`]);
   }
 
   async markAssignedDone(id: string, assigneeUserId: string): Promise<boolean> {

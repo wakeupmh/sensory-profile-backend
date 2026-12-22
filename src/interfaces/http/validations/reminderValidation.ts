@@ -11,6 +11,8 @@ export const createReminderSchema = z.object({
   childId: z.string().uuid(),
   title: z.string().trim().min(1).max(255),
   dueAt: z.string().datetime(),
+  /** true: `dueAt` é um instante, e a pessoa é avisada na hora. */
+  hasTime: z.boolean().default(false),
   notes: z.string().max(2000).nullable().optional(),
   assigneeUserId: assigneeUserIdSchema,
   assigneeName: assigneeNameSchema,
@@ -19,6 +21,7 @@ export const createReminderSchema = z.object({
 export const updateReminderSchema = z.object({
   title: z.string().trim().min(1).max(255).optional(),
   dueAt: z.string().datetime().optional(),
+  hasTime: z.boolean().optional(),
   status: reminderStatusEnum.optional(),
   notes: z.string().max(2000).nullable().optional(),
   assigneeUserId: assigneeUserIdSchema,

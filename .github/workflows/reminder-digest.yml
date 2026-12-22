@@ -2,6 +2,8 @@ name: Reminder digest
 
 on:
   schedule:
+    # Reserva. Quem dispara na hora certa é o EventBridge (infra/scheduler.tf);
+    # aqui o GitHub atrasa horas, e repetir não manda nada duas vezes.
     # ~12:00 UTC ≈ 09:00 America/Sao_Paulo (UTC-3) — manhã no Brasil.
     # Minuto 17 em vez de 00 de propósito: o agendador do GitHub Actions é
     # best-effort e a hora cheia é o horário mais disputado, onde execuções

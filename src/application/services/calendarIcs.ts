@@ -2,7 +2,7 @@
  * Serializador mínimo de iCalendar (RFC 5545) para o feed de calendário.
  *
  * Só o necessário para os apps de calendário lerem eventos de horário:
- * VCALENDAR com eventos VEVENT em UTC, sem VTIMEZONE nem recorrência.
+ * VCALENDAR com eventos VEVENT em UTC ou de dia inteiro, sem VTIMEZONE nem recorrência.
  * Linhas terminam em CRLF e são dobradas a 75 octetos (RFC 5545 §3.1).
  */
 
@@ -11,6 +11,8 @@ export interface IcsEvent {
   uid: string;
   start: Date;
   end: Date;
+  /** Dia inteiro: vale o dia UTC de `start`, sem hora. */
+  allDay?: boolean;
   summary: string;
 }
 
@@ -67,6 +69,18 @@ export function formatIcsDateTime(date: Date): string {
   return date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
 }
 
+/** Dia de calendário (UTC) no formato de iCalendar: 20260115. */
+function formatIcsDay(date: Date): string {
+  return date.toISOString().slice(0, 10).replace(/-/g, '');
+}
+
+function eventTimes(event: IcsEvent): string[] {
+  if (!event.allDay) return [`DTSTART:${formatIcsDateTime(event.start)}`, `DTEND:${formatIcsDateTime(event.end)}`];
+  // DTEND de dia inteiro é exclusivo: o dia seguinte (RFC 5545 §3.6.1).
+  const next = new Date(event.start.getTime() + 24 * 60 * 60 * 1000);
+  return [`DTSTART;VALUE=DATE:${formatIcsDay(event.start)}`, `DTEND;VALUE=DATE:${formatIcsDay(next)}`];
+}
+
 export function buildIcsCalendar(events: IcsEvent[], options: IcsCalendarOptions): string {
   const lines: string[] = [
     'BEGIN:VCALENDAR',
@@ -81,8 +95,7 @@ export function buildIcsCalendar(events: IcsEvent[], options: IcsCalendarOptions
       'BEGIN:VEVENT',
       `UID:${escapeIcsText(event.uid)}`,
       `DTSTAMP:${dtstamp}`,
-      `DTSTART:${formatIcsDateTime(event.start)}`,
-      `DTEND:${formatIcsDateTime(event.end)}`,
+      ...eventTimes(event),
       `SUMMARY:${escapeIcsText(event.summary)}`,
       'END:VEVENT',
     );
