@@ -9,7 +9,9 @@ export interface ReminderProps {
   authorUserId: string | null;
   childId: string;
   title: string;
+  /** Um dia (o dia UTC deste valor) ou, com `hasTime`, um instante. */
   dueAt: Date;
+  hasTime: boolean;
   status: ReminderStatus;
   resourceType: string | null;
   resourceId: string | null;
@@ -30,6 +32,7 @@ export class Reminder extends Entity<ReminderProps> {
   getChildId(): string { return this.props.childId; }
   getTitle(): string { return this.props.title; }
   getDueAt(): Date { return this.props.dueAt; }
+  getHasTime(): boolean { return this.props.hasTime; }
   getStatus(): ReminderStatus { return this.props.status; }
   getResourceType(): string | null { return this.props.resourceType; }
   getResourceId(): string | null { return this.props.resourceId; }

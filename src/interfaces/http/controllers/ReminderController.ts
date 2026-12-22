@@ -40,6 +40,9 @@ export class ReminderController extends CrudController {
           toPayload: (parsed) => ({
             ...parsed,
             dueAt: parsed.dueAt ? new Date(parsed.dueAt) : undefined,
+            // A hora anda junto com a data. Um app antigo manda só o dia, e
+            // manter `hasTime` faria esse dia virar 21:00 da véspera.
+            hasTime: parsed.dueAt ? (parsed.hasTime ?? false) : undefined,
           }),
         },
       }),

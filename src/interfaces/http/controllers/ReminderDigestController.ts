@@ -21,4 +21,11 @@ export class ReminderDigestController {
     logger.info('[reminderDigest.run] finished', result);
     jsonResponse(res, result);
   });
+
+  /** A cada minuto (infra/scheduler.tf). Só registra quando havia o que avisar. */
+  runTimed = asyncHandler(async (_req: Request, res: Response) => {
+    const result = await this.service.runTimed();
+    if (result.usersChecked > 0) logger.info('[reminderDigest.runTimed] finished', result);
+    jsonResponse(res, result);
+  });
 }

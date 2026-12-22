@@ -19,6 +19,8 @@ export interface UpcomingReminderItem {
   childId: string;
   title: string;
   dueAt: string;
+  /** `dueAt` é um instante, e não só um dia. */
+  hasTime?: boolean;
   resourceType: string | null;
   resourceId: string | null;
   /** Só nos lembretes manuais: quem cuida disto (ver ReminderService). */
@@ -151,6 +153,7 @@ export class UpcomingReminderService {
       childId: r.getChildId(),
       title: r.getTitle(),
       dueAt: r.getDueAt().toISOString(),
+      hasTime: r.getHasTime(),
       resourceType: r.getResourceType(),
       resourceId: r.getResourceId(),
       assigneeUserId: r.getAssigneeUserId(),

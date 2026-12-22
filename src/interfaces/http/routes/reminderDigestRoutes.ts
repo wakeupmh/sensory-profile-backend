@@ -23,6 +23,7 @@ const digestService = new ReminderDigestService(
   emailService,
   pushSubscriptionRepository,
   webPushService,
+  reminderRepository,
 );
 const controller = new ReminderDigestController(digestService);
 
@@ -31,5 +32,6 @@ const router = Router();
 // usuário: quem chama é um agendador externo, não uma pessoa logada.
 router.use(cronAuthMiddleware);
 router.post('/', controller.run.bind(controller));
+router.post('/timed', controller.runTimed.bind(controller));
 
 export default router;

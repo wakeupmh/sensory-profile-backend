@@ -52,6 +52,7 @@ interface ReminderRow {
   child_id: string;
   title: string;
   due_at: Date;
+  has_time: boolean;
 }
 
 export class CalendarFeedService {
@@ -154,7 +155,7 @@ export class CalendarFeedService {
         [ids, from, to],
       ),
       this.db.query<ReminderRow>(
-        `SELECT id, child_id, title, due_at FROM reminders
+        `SELECT id, child_id, title, due_at, has_time FROM reminders
           WHERE child_id = ANY($1::uuid[]) AND status = 'pending' AND due_at BETWEEN $2 AND $3`,
         [ids, from, to],
       ),
@@ -175,6 +176,7 @@ export class CalendarFeedService {
       events.push({
         uid: `rem-${r.id}@vela`,
         start,
+        allDay: !r.has_time,
         end: new Date(start.getTime() + REMINDER_MINUTES * 60 * 1000),
         summary: reminderSummary(names.get(r.child_id) ?? FALLBACK_NAME, r.title),
       });

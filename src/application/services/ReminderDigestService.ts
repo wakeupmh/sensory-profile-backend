@@ -1,13 +1,15 @@
 import { UserProfileRepository } from '../../domain/repositories/UserProfileRepository';
 import { ReminderNotificationRepository } from '../../domain/repositories/ReminderNotificationRepository';
 import { PushSubscriptionRepository } from '../../domain/repositories/PushSubscriptionRepository';
+import type { Reminder } from '../../domain/entities/Reminder';
 import { PushSubscription } from '../../domain/entities/PushSubscription';
+import type { DueTimedReminder, ReminderRepository } from '../../domain/repositories/ReminderRepository';
 import { UpcomingReminderService, UpcomingReminderItem } from './UpcomingReminderService';
 import { EmailService } from '../../infrastructure/email/EmailService';
 import { WebPushService, PushSubscriptionGoneError } from '../../infrastructure/push/WebPushService';
 import { renderVelaEmail } from '../../infrastructure/email/velaLayout';
 import logger from '../../infrastructure/utils/logger';
-import { appDay, formatCalendarDate } from '../../infrastructure/utils/date';
+import { APP_TIME_ZONE, appDay, formatCalendarDate } from '../../infrastructure/utils/date';
 
 // Reminders due within this window get notified. Matches the default
 // "upcoming" horizon the frontend widget shows, so a daily digest run
@@ -21,6 +23,14 @@ import { appDay, formatCalendarDate } from '../../infrastructure/utils/date';
 const USER_BATCH_SIZE = 4;
 
 const NOTIFY_WINDOW_DAYS = 3;
+
+/**
+ * Quanto atraso um lembrete com hora ainda tolera. Se o agendador ficar fora
+ * do ar, avisar uma hora depois ainda ajuda; no dia seguinte, só confunde.
+ */
+const TIMED_LATE_MS = 2 * 60 * 60 * 1000;
+
+const timeFormatter = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: APP_TIME_ZONE });
 
 export interface ReminderDigestResult {
   usersChecked: number;
@@ -45,24 +55,26 @@ export function isMedicationItem(item: UpcomingReminderItem): boolean {
 }
 
 /**
- * The calendar day an item falls on. Every item's dueAt is a calendar day
- * sent as UTC midnight: derived items come from DATE columns, and the app
- * saves a manual reminder's chosen day the same way (and shows it in UTC).
- * Reading it in São Paulo would move it to the day before.
+ * The calendar day an item falls on. Without a time, dueAt is a calendar day
+ * sent as UTC midnight (derived items come from DATE columns, and the app
+ * saves a chosen day the same way), so reading it in São Paulo would move it
+ * to the day before. With a time it is a real instant: 21:30 on Friday is
+ * already Saturday in UTC.
  */
 function itemDay(item: UpcomingReminderItem): string {
-  return item.dueAt.slice(0, 10);
+  return item.hasTime ? appDay(new Date(item.dueAt)) : item.dueAt.slice(0, 10);
 }
 
 function formatItemDate(item: UpcomingReminderItem): string {
-  return formatCalendarDate(itemDay(item));
+  const day = formatCalendarDate(itemDay(item));
+  return item.hasTime ? `${day}, ${timeFormatter.format(new Date(item.dueAt))}` : day;
 }
 
-export function buildDigestEmail(items: UpcomingReminderItem[]): { subject: string; body: string; html: string } {
-  const subject =
-    items.length === 1
-      ? 'Você tem 1 lembrete próximo'
-      : `Você tem ${items.length} lembretes próximos`;
+export function buildDigestEmail(items: UpcomingReminderItem[], dueNow = false): { subject: string; body: string; html: string } {
+  const count = items.length === 1 ? '1 lembrete' : `${items.length} lembretes`;
+  const subject = dueNow
+    ? `Está na hora: ${count}`
+    : `Você tem ${count} ${items.length === 1 ? 'próximo' : 'próximos'}`;
 
   const lines = items
     .slice()
@@ -72,7 +84,7 @@ export function buildDigestEmail(items: UpcomingReminderItem[]): { subject: stri
   const frontend = process.env.FRONTEND_URL;
   const { html, text: body } = renderVelaEmail({
     heading: 'Olá!',
-    paragraphs: ['Aqui estão os lembretes que vencem nos próximos dias:'],
+    paragraphs: [dueNow ? 'Está na hora do que você pediu para lembrar:' : 'Aqui estão os lembretes que vencem nos próximos dias:'],
     items: lines,
     outro: ['Acesse o app para ver mais detalhes ou marcar como concluído.'],
     button: frontend ? { label: 'Abrir a Vela', url: frontend } : undefined,
@@ -110,6 +122,58 @@ function whenPhrase(items: UpcomingReminderItem[], now: Date): string {
   return 'nos próximos dias';
 }
 
+/** Como um aviso se escreve, e a chave que impede de mandá-lo duas vezes. */
+interface Notice {
+  key: (item: UpcomingReminderItem) => string;
+  email: (items: UpcomingReminderItem[]) => { subject: string; body: string; html: string };
+  push: (items: UpcomingReminderItem[]) => { title: string; body: string; url?: string };
+}
+
+const DIGEST_NOTICE: Notice = { key: reminderKey, email: (items) => buildDigestEmail(items), push: (items) => buildDigestPush(items) };
+
+const TIMED_NOTICE: Notice = {
+  key: (item) => `timed:${item.id}:${item.dueAt}`,
+  email: (items) => buildDigestEmail(items, true),
+  // Tela de bloqueio: a mesma regra do resumo, sem o título.
+  push: (items) => ({
+    title: 'Vela',
+    body: items.length === 1 ? 'Está na hora de um lembrete seu.' : `Está na hora de ${items.length} lembretes seus.`,
+  }),
+};
+
+function timedItem(r: Reminder): UpcomingReminderItem {
+  return {
+    source: 'custom',
+    type: 'custom',
+    id: r.getId(),
+    childId: r.getChildId(),
+    title: r.getTitle(),
+    dueAt: r.getDueAt().toISOString(),
+    hasTime: true,
+    resourceType: r.getResourceType(),
+    resourceId: r.getResourceId(),
+  };
+}
+
+/**
+ * Onde o toque no aviso abre: a lista de lembretes do dono fica no perfil da
+ * criança; a de quem recebeu a tarefa ("É comigo"), no Início.
+ */
+function noticeUrl(entries: DueTimedReminder[], userId: string): string {
+  const children = new Set(entries.map(({ reminder }) => reminder.getChildId()));
+  const isOwner = entries.every(({ reminder }) => reminder.getUserId() === userId);
+  return isOwner && children.size === 1 ? `/children/${[...children][0]}` : '/dashboard';
+}
+
+const emptyResult = (): ReminderDigestResult => ({
+  usersChecked: 0,
+  usersNotified: 0,
+  emailsSent: 0,
+  emailsFailed: 0,
+  pushSent: 0,
+  pushFailed: 0,
+});
+
 /**
  * Turns the pull-based /api/reminders/upcoming feed into push (email and/or
  * Web Push) notifications. Meant to be run on a schedule (see
@@ -124,6 +188,7 @@ export class ReminderDigestService {
     private readonly emailService: EmailService,
     private readonly pushSubscriptionRepo: PushSubscriptionRepository,
     private readonly webPushService: WebPushService,
+    private readonly timedReminders?: Pick<ReminderRepository, 'findTimedDue'>,
   ) {}
 
   async run(): Promise<ReminderDigestResult> {
@@ -137,14 +202,8 @@ export class ReminderDigestService {
     ]);
     const emailByUser = new Map(eligibleProfiles.map((p) => [p.getUserId(), p.getEmail()]));
 
-    const result: ReminderDigestResult = {
-      usersChecked: userIds.size,
-      usersNotified: 0,
-      emailsSent: 0,
-      emailsFailed: 0,
-      pushSent: 0,
-      pushFailed: 0,
-    };
+    const result = emptyResult();
+    result.usersChecked = userIds.size;
 
     // Em lotes, e não um usuário por vez. O relógio desta rotina é dominado
     // por trabalho de REDE — uma chamada ao SES por usuário, ~200ms — que não
@@ -194,6 +253,54 @@ export class ReminderDigestService {
   }
 
   /**
+   * Lembretes com hora, avisados na hora. O agendador chama a cada minuto; o
+   * mesmo lembrete não sai duas vezes porque a chave inclui o horário (e um
+   * lembrete adiado ganha uma chave nova). Avisa no celular; quem não tem
+   * aparelho ligado, ou não foi alcançado, recebe por e-mail se o deixou ligado.
+   */
+  async runTimed(now: Date = new Date()): Promise<ReminderDigestResult> {
+    const result = emptyResult();
+    const due = (await this.timedReminders?.findTimedDue(new Date(now.getTime() - TIMED_LATE_MS), now)) ?? [];
+    if (due.length === 0) return result;
+
+    const subscriptions = await this.groupPushSubscriptionsByUser();
+    const byUser = new Map<string, DueTimedReminder[]>();
+    for (const entry of due) byUser.set(entry.notifyUserId, [...(byUser.get(entry.notifyUserId) ?? []), entry]);
+    result.usersChecked = byUser.size;
+
+    for (const [userId, entries] of byUser) {
+      try {
+        const profile = await this.userProfileRepo.findByUserId(userId);
+        // "Hoje está difícil": nada toca. O lembrete segue na lista.
+        if (profile?.isCalm()) continue;
+        const items = entries.map(({ reminder }) => timedItem(reminder));
+        const devices = subscriptions.get(userId) ?? [];
+        const notice: Notice = {
+          ...TIMED_NOTICE,
+          push: (unsent) => ({ ...TIMED_NOTICE.push(unsent), url: noticeUrl(entries, userId) }),
+        };
+        const failedBefore = result.pushFailed;
+        let notified =
+          devices.length > 0 && (await this.sendPushChannel(userId, devices, items, result, notice));
+        // `false` também quer dizer "já avisei antes": e-mail só para quem o
+        // celular não alcançou agora.
+        const unreachable = devices.length === 0 || result.pushFailed > failedBefore;
+        const email = profile?.isReminderEmailsEnabled() ? profile.getEmail() : null;
+        if (unreachable && email) {
+          notified = await this.sendEmailChannel(userId, email, items, result, notice);
+        }
+        if (notified) result.usersNotified += 1;
+      } catch (error) {
+        logger.error('[ReminderDigestService] failed to send a timed reminder', {
+          userId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    return result;
+  }
+
+  /**
    * O que entra no resumo deste usuário: os próprios lembretes, mais os que
    * outros donos atribuíram a ele. Em modo calmo, só o que é de remédio.
    */
@@ -222,12 +329,13 @@ export class ReminderDigestService {
     email: string,
     items: UpcomingReminderItem[],
     result: ReminderDigestResult,
+    notice: Notice = DIGEST_NOTICE,
   ): Promise<boolean> {
-    const reserved = new Set(await this.notificationRepo.reserveMany(userId, items.map(reminderKey), 'email'));
-    const unsent = items.filter((item) => reserved.has(reminderKey(item)));
+    const reserved = new Set(await this.notificationRepo.reserveMany(userId, items.map(notice.key), 'email'));
+    const unsent = items.filter((item) => reserved.has(notice.key(item)));
     if (unsent.length === 0) return false;
 
-    const { subject, body, html } = buildDigestEmail(unsent);
+    const { subject, body, html } = notice.email(unsent);
     try {
       await this.emailService.sendEmail(email, subject, body, html);
       result.emailsSent += 1;
@@ -235,7 +343,7 @@ export class ReminderDigestService {
     } catch (sendError) {
       // Sending failed after reserving — release so the next run retries
       // these instead of silently losing them forever.
-      await this.notificationRepo.releaseMany(userId, unsent.map(reminderKey), 'email');
+      await this.notificationRepo.releaseMany(userId, unsent.map(notice.key), 'email');
       result.emailsFailed += 1;
       logger.warn('[ReminderDigestService] failed to send digest email', {
         userId,
@@ -250,12 +358,13 @@ export class ReminderDigestService {
     subscriptions: PushSubscription[],
     items: UpcomingReminderItem[],
     result: ReminderDigestResult,
+    notice: Notice = DIGEST_NOTICE,
   ): Promise<boolean> {
-    const reserved = new Set(await this.notificationRepo.reserveMany(userId, items.map(reminderKey), 'push'));
-    const unsent = items.filter((item) => reserved.has(reminderKey(item)));
+    const reserved = new Set(await this.notificationRepo.reserveMany(userId, items.map(notice.key), 'push'));
+    const unsent = items.filter((item) => reserved.has(notice.key(item)));
     if (unsent.length === 0) return false;
 
-    const payload = buildDigestPush(unsent);
+    const payload = notice.push(unsent);
     let anySent = false;
 
     await Promise.all(
@@ -283,7 +392,7 @@ export class ReminderDigestService {
       result.pushSent += 1;
     } else {
       // No device reachable — release so the next run retries instead of losing these forever.
-      await this.notificationRepo.releaseMany(userId, unsent.map(reminderKey), 'push');
+      await this.notificationRepo.releaseMany(userId, unsent.map(notice.key), 'push');
       result.pushFailed += 1;
     }
     return anySent;

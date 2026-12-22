@@ -8,6 +8,7 @@ export interface ReminderCreateInput {
   childId: string;
   title: string;
   dueAt: Date;
+  hasTime?: boolean;
   status?: ReminderStatus;
   resourceType?: string | null;
   resourceId?: string | null;
@@ -19,6 +20,7 @@ export interface ReminderCreateInput {
 export interface ReminderUpdateInput {
   title?: string;
   dueAt?: Date;
+  hasTime?: boolean;
   status?: ReminderStatus;
   notes?: string | null;
   assigneeUserId?: string | null;
@@ -29,6 +31,12 @@ export interface ReminderUpdateInput {
 export interface AssignedReminder {
   reminder: Reminder;
   childFirstName: string | null;
+}
+
+/** Lembrete com hora que venceu, e quem deve ser avisado. */
+export interface DueTimedReminder {
+  reminder: Reminder;
+  notifyUserId: string;
 }
 
 /** Janela de vencimento; `undefined` deixa o lado aberto. */
@@ -54,6 +62,10 @@ export interface ReminderRepository {
    * responsável, não a conta que está logada.
    */
   findAssignedTo(assigneeUserId: string, range: DueRange): Promise<AssignedReminder[]>;
+  /** Com hora marcada, pendentes e vencidos entre `from` e `to`, de todas as contas (só o agendador). */
+  findTimedDue(from: Date, to: Date): Promise<DueTimedReminder[]>;
+  /** Mudou de data: esquece o que já foi avisado, para avisar de novo. */
+  forgetNotices(id: string): Promise<void>;
   /** Marca como feito um lembrete atribuído a `assigneeUserId`, enquanto ele ainda cuida da criança. */
   markAssignedDone(id: string, assigneeUserId: string): Promise<boolean>;
 }

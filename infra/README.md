@@ -55,6 +55,10 @@ Terraform `>= 1.10` (`aws ~> 5.0`, `us-east-1`) for deploying `sensory-profile-b
    node scripts/verify-e2e.mjs
    ```
 
+## Scheduled reminders (EventBridge)
+
+`scheduler.tf` calls the backend every minute (`/api/system/reminder-digest/timed`) and at 11:00 UTC (`/api/system/reminder-digest`), sending `CRON_SECRET` as `X-Cron-Secret`. Without it, reminders with a time never fire: the GitHub workflow only covers the daily digest, hours late. Apply after the backend that has the `/timed` route is deployed.
+
 ## Supabase Auth email (SES SMTP)
 
 Without custom SMTP, Supabase Auth only delivers to members of the project team, a few emails per hour, so sign-up confirmations never reach real users. With `email_from_address` set, `ses_smtp.tf` creates an IAM user that can only send raw email through SES as that sender, plus its SMTP password.

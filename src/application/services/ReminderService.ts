@@ -21,6 +21,7 @@ export interface CreateReminderPayload {
   childId: string;
   title: string;
   dueAt: Date;
+  hasTime?: boolean;
   status?: ReminderStatus;
   resourceType?: string | null;
   resourceId?: string | null;
@@ -51,11 +52,17 @@ export class ReminderService extends BaseDomainService<
 
   async update(id: string, payload: ReminderUpdateInput, userId: string): Promise<Reminder> {
     let name: string | null | undefined;
-    if (typeof payload.assigneeUserId === 'string') {
-      const current = await this.getById(id, userId);
+    const current =
+      payload.dueAt || typeof payload.assigneeUserId === 'string' ? await this.getById(id, userId) : null;
+    if (current && typeof payload.assigneeUserId === 'string') {
       name = await this.assigneeName(current.getChildId(), userId, payload);
     }
-    return super.update(id, withAssigneeName(payload, name), userId);
+    const updated = await super.update(id, withAssigneeName(payload, name), userId);
+    // Adiou? O aviso já enviado valia para a data antiga.
+    if (current && current.getDueAt().getTime() !== updated.getDueAt().getTime()) {
+      await this.reminders.forgetNotices(id);
+    }
+    return updated;
   }
 
   /**
