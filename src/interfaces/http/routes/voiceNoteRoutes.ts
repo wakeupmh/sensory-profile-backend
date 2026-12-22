@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   liveTranscriptionLimiter,
+  speechSortLimiter,
   transcriptionLimiter,
   transcriptPolishLimiter,
   uploadUrlLimiter,
@@ -10,6 +11,7 @@ import pool from '../../../infrastructure/database/connection';
 
 import { VoiceNoteController } from '../controllers/VoiceNoteController';
 import { VoiceNoteService } from '../../../application/services/VoiceNoteService';
+import { createSpeechSorter } from '../../../application/services/speechSort';
 import { createTranscriptPolisher } from '../../../application/services/transcriptPolish';
 import { S3StorageService } from '../../../infrastructure/storage/S3StorageService';
 import { TranscriptionService } from '../../../infrastructure/transcription/TranscriptionService';
@@ -32,6 +34,7 @@ const controller = new VoiceNoteController(
       : null,
     polish,
   },
+  createSpeechSorter(),
 );
 
 const router = Router();
@@ -46,6 +49,7 @@ router.post('/', uploadUrlLimiter, controller.create.bind(controller));
 // Registered before '/:id' so 'live' and 'polish' are not read as ids.
 router.post('/live', liveTranscriptionLimiter, requireConsent, controller.startLive.bind(controller));
 router.post('/polish', transcriptPolishLimiter, requireConsent, controller.polish.bind(controller));
+router.post('/sort', speechSortLimiter, requireConsent, controller.sort.bind(controller));
 router.post('/:id/transcribe', transcriptionLimiter, requireConsent, controller.start.bind(controller));
 router.get('/:id', controller.getById.bind(controller));
 

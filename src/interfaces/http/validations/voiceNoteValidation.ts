@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SPEECH_MAX_CHARS } from '../../../application/services/speechSort';
 import { audioMimeSchema } from './dailyReportValidation';
 
 /** Dictation is a short clip; 25MB is well past a few minutes of webm/opus. */
@@ -32,4 +33,10 @@ export const MAX_POLISH_CHARS = 8000;
 
 export const polishTranscriptSchema = z.object({
   text: z.string().trim().min(1).max(MAX_POLISH_CHARS),
+});
+
+/** "Conta pra Vela": a fala inteira e o dia no aparelho de quem falou. */
+export const sortSpeechSchema = z.object({
+  text: z.string().trim().min(2).max(SPEECH_MAX_CHARS),
+  today: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
