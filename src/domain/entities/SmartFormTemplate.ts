@@ -196,6 +196,14 @@ export interface AcroformFieldDescriptor {
   options?: string[];
 }
 
+export type SmartFormSourceOrigin = 'pdf' | 'photo';
+
+export interface SmartFormPageFailure {
+  /** 1-based page number whose automatic reading failed or stayed truncated. */
+  page: number;
+  reason: 'parse_error' | 'truncated' | 'unreadable';
+}
+
 export interface SmartFormSchema {
   formTitle?: string;
   language?: 'pt-BR' | 'en-US';
@@ -207,6 +215,10 @@ export interface SmartFormSchema {
   extractProgress?: SmartFormExtractProgress;
   /** Set when the compiler recognizes a standardized instrument Vela knows. */
   knownInstrument?: KnownInstrumentId | null;
+  /** Original upload medium, preserved even when multiple photos are bundled as PDF. */
+  sourceOrigin?: SmartFormSourceOrigin;
+  /** 1-based pages that failed extraction or remained cut short and require manual review. */
+  failedPages?: SmartFormPageFailure[];
 }
 
 export interface SmartFormTemplateProps {

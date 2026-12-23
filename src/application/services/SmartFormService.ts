@@ -31,8 +31,10 @@ import {
   NormalizedBox,
   SMART_FORM_FIELD_TYPES,
   SmartFormField,
+  SmartFormPageFailure,
   SmartFormSchema,
   SmartFormSection,
+  SmartFormSourceOrigin,
   SmartFormTemplate,
   VELA_PREFILL_KEYS,
   VelaPrefillKey,
@@ -276,9 +278,23 @@ export interface RequestTemplateUploadPayload {
   title: string;
   sourceFilename: string;
   sourceMime: string;
+  sourceOrigin?: SmartFormSourceOrigin;
   pageCount: number;
   sizeBytes: number;
   acroformFields?: AcroformFieldDescriptor[];
+}
+
+function appendFailedPage(
+  existing: SmartFormPageFailure[] | undefined,
+  page: number,
+  reason: SmartFormPageFailure['reason'],
+): SmartFormPageFailure[] {
+  const byPage = new Map<number, SmartFormPageFailure>();
+  for (const item of existing ?? []) {
+    byPage.set(item.page, item);
+  }
+  byPage.set(page, { page, reason });
+  return Array.from(byPage.values()).sort((a, b) => a.page - b.page);
 }
 
 export interface RequestTemplateUploadResult {
@@ -373,9 +389,13 @@ export class SmartFormService extends BaseDomainService<
       : [];
 
     const hasAcroform = Boolean(payload.acroformFields && payload.acroformFields.length > 0);
-    const initialSchema: SmartFormSchema | null = hasAcroform
-      ? { sections: [], acroformFields: payload.acroformFields }
-      : null;
+    const sourceOrigin: SmartFormSourceOrigin =
+      payload.sourceOrigin ?? (isPdf ? 'pdf' : 'photo');
+    const initialSchema: SmartFormSchema = {
+      sections: [],
+      sourceOrigin,
+      ...(hasAcroform ? { acroformFields: payload.acroformFields } : {}),
+    };
 
     const [sourceUploadUrl, pageUploadUrls] = await Promise.all([
       this.storage.getUploadUrl(sourceS3Key, normalizedMime, payload.sizeBytes),
@@ -411,10 +431,17 @@ export class SmartFormService extends BaseDomainService<
     const existing = await this.smartFormRepo.findTemplateById(templateId, userId);
     if (!existing) throw new NotFoundError('Modelo de formulário', templateId);
 
-    const preservedAcroform = existing.getSchemaJson()?.acroformFields;
-    const resetSchema: SmartFormSchema | null = preservedAcroform?.length
-      ? { sections: [], acroformFields: preservedAcroform }
-      : null;
+    const existingSchema = existing.getSchemaJson();
+    const preservedAcroform = existingSchema?.acroformFields;
+    const preservedOrigin = existingSchema?.sourceOrigin;
+    const resetSchema: SmartFormSchema | null =
+      preservedAcroform?.length || preservedOrigin
+        ? {
+            sections: [],
+            ...(preservedOrigin ? { sourceOrigin: preservedOrigin } : {}),
+            ...(preservedAcroform?.length ? { acroformFields: preservedAcroform } : {}),
+          }
+        : null;
 
     const updated = await this.smartFormRepo.updateTemplate(templateId, userId, {
       status: 'parsing',
@@ -474,6 +501,28 @@ export class SmartFormService extends BaseDomainService<
         });
         return retry ?? claimed;
       }
+
+      const hasPriorFields = existingSchema.sections.some((sec) => sec.fields.length > 0);
+      const allPagesDoneOnFail = endPageIdx >= claimed.getPageCount();
+      if (hasPriorFields || (claimed.getPageCount() > 1 && startPageIdx > 0 && !allPagesDoneOnFail)) {
+        const { extractProgress: _cleared, ...schemaWithoutProgress } = existingSchema;
+        void _cleared;
+        const withFailedPage: SmartFormSchema = {
+          ...schemaWithoutProgress,
+          failedPages: appendFailedPage(existingSchema.failedPages, startPageIdx + 1, 'parse_error'),
+        };
+        const compileNextOnFail = allPagesDoneOnFail && hasPriorFields;
+        const nextStatusOnFail = allPagesDoneOnFail && !compileNextOnFail ? 'ready' : 'parsing';
+        const continued = await this.smartFormRepo.finishParsingBatch(templateId, {
+          parsedPagesCount: endPageIdx,
+          schemaJson: compileNextOnFail ? startCompile(withFailedPage) : withFailedPage,
+          status: nextStatusOnFail,
+          errorMessage: null,
+          claimedAt: claimed.getParsingStartedAt(),
+        });
+        return continued ?? claimed;
+      }
+
       const failed = await this.smartFormRepo.failTemplateParsing(
         templateId,
         'Não foi possível ler os campos deste formulário. Tente enviar páginas mais nítidas ou tente novamente.',
@@ -497,12 +546,17 @@ export class SmartFormService extends BaseDomainService<
       result.truncated &&
       progress.continuations < MAX_PAGE_CONTINUATIONS &&
       (added.length > 0 || progress.continuations === 0);
+    let finalMerged = merged;
     if (result.truncated && !continuePage) {
       logger.warn('[SmartFormService] page still cut after follow-ups; moving on', {
         templateId,
         startPageIdx,
         continuations: progress.continuations,
       });
+      finalMerged = {
+        ...merged,
+        failedPages: appendFailedPage(merged.failedPages, startPageIdx + 1, 'truncated'),
+      };
     }
     if (continuePage) {
       const next = await this.smartFormRepo.finishParsingBatch(templateId, {
@@ -521,12 +575,12 @@ export class SmartFormService extends BaseDomainService<
     // Once every page is extracted, the template stays in `parsing` while
     // the compiler rewrites fields in plain language (next polls).
     const allPagesDone = endPageIdx >= claimed.getPageCount();
-    const hasFields = merged.sections.some((sec) => sec.fields.length > 0);
+    const hasFields = finalMerged.sections.some((sec) => sec.fields.length > 0);
     const compileNext = allPagesDone && hasFields;
     const nextStatus = allPagesDone && !compileNext ? 'ready' : 'parsing';
     const finished = await this.smartFormRepo.finishParsingBatch(templateId, {
       parsedPagesCount: endPageIdx,
-      schemaJson: compileNext ? startCompile(merged) : merged,
+      schemaJson: compileNext ? startCompile(finalMerged) : finalMerged,
       status: nextStatus,
       errorMessage: null,
       claimedAt: claimed.getParsingStartedAt(),
