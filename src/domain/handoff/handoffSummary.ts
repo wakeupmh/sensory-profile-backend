@@ -96,6 +96,8 @@ function itemsFor(log: HandoffLogInput): HandoffItem[] {
       const refused = names(data.refused);
       if (accepted) params.accepted = accepted;
       if (refused) params.refused = refused;
+      const amount = num(data.amount);
+      if (amount !== null) params.amount = amount;
       out.push({ kind: 'meal', key: 'handoff.item.meal', params, at });
       break;
     }

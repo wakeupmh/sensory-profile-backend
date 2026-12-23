@@ -53,12 +53,12 @@ export class VoiceNoteController {
   sort = asyncHandler(async (req: Request, res: Response): Promise<void> => {
     requireUserId(req);
     if (!this.sorter) throw new ServiceUnavailableError('Separação da fala indisponível', 'bedrock');
-    const { text, today } = sortSpeechSchema.parse(req.body);
+    const { text, today, doses } = sortSpeechSchema.parse(req.body);
     // O dia é o do aparelho; fora de um dia de diferença é relógio errado.
     const here = appDay();
     const trusted = today && today >= addDays(here, -1) && today <= addDays(here, 1) ? today : here;
     res.setHeader('Cache-Control', 'no-store');
-    jsonResponse(res, await this.sorter(text, trusted));
+    jsonResponse(res, await this.sorter(text, trusted, doses));
   });
 
   create = asyncHandler(async (req: Request, res: Response): Promise<void> => {

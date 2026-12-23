@@ -166,8 +166,11 @@ export function buildRecordDigest(input: DigestInput): string {
 
   const accepted = top(of('food').flatMap((l) => list(l.data?.accepted)), MAX_FOODS);
   const refused = top(of('food').flatMap((l) => list(l.data?.refused)), MAX_FOODS);
-  if (accepted || refused) {
-    parts.push(`ALIMENTAÇÃO:\n${[accepted && `- Aceitou: ${accepted}`, refused && `- Recusou: ${refused}`].filter(Boolean).join('\n')}`);
+  const ate = (n: number) => of('food').filter((l) => num(l.data?.amount) === n).length;
+  const meals = ate(1) + ate(2) + ate(3);
+  const amounts = meals > 0 && `- Refeições anotadas: comeu bem ${ate(3)}, comeu pouco ${ate(2)}, recusou ${ate(1)}`;
+  if (accepted || refused || amounts) {
+    parts.push(`ALIMENTAÇÃO:\n${[amounts, accepted && `- Aceitou: ${accepted}`, refused && `- Recusou: ${refused}`].filter(Boolean).join('\n')}`);
   }
 
   if (learnings.length > 0) {
