@@ -42,6 +42,7 @@ export const requestTemplateUploadSchema = z.object({
     ),
   pageCount: z.number().int().min(1).max(MAX_SMART_FORM_PAGES).default(1),
   sizeBytes: z.number().int().positive().max(MAX_SMART_FORM_BYTES),
+  sourceOrigin: z.enum(['pdf', 'photo']).optional(),
   acroformFields: z.array(acroformFieldDescriptorSchema).max(300).optional(),
 });
 

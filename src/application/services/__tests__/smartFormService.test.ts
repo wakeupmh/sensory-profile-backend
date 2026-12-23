@@ -356,7 +356,7 @@ describe('SmartFormService', () => {
       expect(repo.failTemplateParsing).not.toHaveBeenCalled();
     });
 
-    it('stops following up when a cut follow-up brings nothing new', async () => {
+    it('stops following up when a cut follow-up brings nothing new and records the page as truncated in failedPages', async () => {
       const { service, repo, bedrockSend } = makeHarness();
       statefulRepo(repo, makeTemplate({ pageCount: 2, parsedPagesCount: 0, status: 'parsing' }));
       const cut = '{"sections":[{"id":"s","title":"S","fields":[{"id":"f1","label":"Nome","type":"text"},{"id":"f2","label":"Esc';
@@ -368,6 +368,77 @@ describe('SmartFormService', () => {
       expect(bedrockSend).toHaveBeenCalledTimes(2);
       expect(after.getParsedPagesCount()).toBe(1);
       expect(after.getSchemaJson()?.sections[0].fields.map((x) => x.id)).toEqual(['f1']);
+      expect(after.getSchemaJson()?.failedPages).toEqual([{ page: 1, reason: 'truncated' }]);
+    });
+
+    it('records a later failed page in failedPages and advances to compile instead of discarding earlier pages', async () => {
+      const { service, repo, bedrockSend } = makeHarness();
+      const now = statefulRepo(repo, makeTemplate({ pageCount: 2, parsedPagesCount: 0, status: 'parsing' }));
+      bedrockSend
+        .mockResolvedValueOnce(
+          reply(JSON.stringify({ sections: [{ id: 's1', title: 'Dados', fields: [f('f1', 'Nome')] }] })),
+        )
+        .mockRejectedValue(new Error('Invalid JSON on page 2'));
+
+      // Page 1 succeeds
+      const afterP1 = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+      expect(afterP1.getParsedPagesCount()).toBe(1);
+
+      // Page 2 fails 3 consecutive times -> recorded in failedPages, form moves to compile
+      await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+      await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+      const afterP2 = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+
+      expect(repo.failTemplateParsing).not.toHaveBeenCalled();
+      expect(afterP2.getParsedPagesCount()).toBe(2);
+      expect(afterP2.getStatus()).toBe('parsing');
+      expect(now().getSchemaJson()?.failedPages).toEqual([{ page: 2, reason: 'parse_error' }]);
+      expect(now().getSchemaJson()?.compile?.status).toBe('pending');
+    });
+
+    it('persists sourceOrigin="photo" for bundled multi-photo PDFs and preserves it across startParsing', async () => {
+      const { service, repo } = makeHarness();
+      let savedSchema: SmartFormSchema | null = null;
+      repo.saveTemplate.mockImplementation(async (input) => {
+        savedSchema = input.schemaJson ?? null;
+        return makeTemplate({
+          id: input.id,
+          sourceFilename: input.sourceFilename,
+          sourceMime: input.sourceMime,
+          pageCount: input.pageCount,
+          schemaJson: savedSchema,
+          status: 'uploading',
+        });
+      });
+      repo.findTemplateById.mockImplementation(async () =>
+        makeTemplate({
+          sourceFilename: 'smart-form-photos.pdf',
+          sourceMime: 'application/pdf',
+          pageCount: 2,
+          schemaJson: savedSchema,
+          status: 'uploading',
+        }),
+      );
+      repo.updateTemplate.mockImplementation(async (_id, _uid, patch) => {
+        savedSchema = patch.schemaJson ?? null;
+        return makeTemplate({ schemaJson: savedSchema, status: 'parsing' });
+      });
+
+      const uploaded = await service.requestTemplateUpload(
+        {
+          title: 'Ficha foto',
+          sourceFilename: 'smart-form-photos.pdf',
+          sourceMime: 'application/pdf',
+          sourceOrigin: 'photo',
+          pageCount: 2,
+          sizeBytes: 1024,
+        },
+        USER_ID,
+      );
+      expect(uploaded.template.getSchemaJson()?.sourceOrigin).toBe('photo');
+
+      const started = await service.startParsing(TEMPLATE_ID, USER_ID);
+      expect(started.getSchemaJson()?.sourceOrigin).toBe('photo');
     });
 
     it('reads the same page again after a passing AI failure', async () => {
