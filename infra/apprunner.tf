@@ -95,6 +95,9 @@ resource "aws_lambda_function" "backend" {
   }
 
   lifecycle {
+    # GitHub Actions publishes the image on every deploy; Terraform only sets the first one.
+    ignore_changes = [image_uri]
+
     precondition {
       condition     = local.effective_database_url != null && local.has_supabase_url
       error_message = "Both database_url (or provision_rds = true) and supabase_url must be provided when enable_backend = true."
