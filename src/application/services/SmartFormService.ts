@@ -14,6 +14,7 @@ import {
   validateConversationTurnOutput,
 } from './smartFormConversation';
 import {
+  ConflictError,
   NotFoundError,
   ServiceUnavailableError,
   ValidationError,
@@ -339,6 +340,34 @@ function removeFailedPage(
   return next.length > 0 ? next : undefined;
 }
 
+function getSectionPage(sec: SmartFormSection): number | undefined {
+  if (typeof sec.pageStart === 'number' && Number.isFinite(sec.pageStart)) {
+    return sec.pageStart;
+  }
+  const fieldPage = sec.fields.find((f) => typeof f.target?.page === 'number')?.target?.page;
+  return typeof fieldPage === 'number' && Number.isFinite(fieldPage) ? fieldPage : undefined;
+}
+
+function collectExistingPageKeys(
+  sections: SmartFormSection[],
+  targetPage: number,
+): { labels: Set<string>; acroforms: Set<string> } {
+  const labels = new Set<string>();
+  const acroforms = new Set<string>();
+  for (const sec of sections) {
+    const secPage = getSectionPage(sec);
+    for (const fld of sec.fields) {
+      const fldPage = fld.target?.page ?? secPage;
+      if (fldPage !== targetPage) continue;
+      const key = fieldKey(fld);
+      if (key) labels.add(key);
+      const acro = fld.acroformFieldName?.trim().toLowerCase();
+      if (acro) acroforms.add(acro);
+    }
+  }
+  return { labels, acroforms };
+}
+
 export class SmartFormService extends BaseDomainService<
   SmartFormSubmission,
   SmartFormSubmissionCreateInput,
@@ -471,6 +500,12 @@ export class SmartFormService extends BaseDomainService<
     const existing = await this.smartFormRepo.findTemplateById(templateId, userId);
     if (!existing) throw new NotFoundError('Modelo de formulário', templateId);
 
+    if (existing.getStatus() === 'parsing') {
+      throw new ConflictError(
+        'A leitura deste formulário ainda está em andamento. Aguarde terminar antes de reler páginas com falha.',
+      );
+    }
+
     const schema = existing.getSchemaJson();
     const failedPageNums = Array.from(
       new Set(
@@ -529,7 +564,11 @@ export class SmartFormService extends BaseDomainService<
       ? startPageIdx + 1
       : Math.min(startPageIdx + MAX_PAGES_PER_PARSE_BATCH, claimed.getPageCount());
     const prior = existingSchema.extractProgress?.page === startPageIdx ? existingSchema.extractProgress : undefined;
-    const progress = prior ?? { page: startPageIdx, continuations: 0, labels: [], failures: 0 };
+    const seededLabels =
+      !prior && isRetryMode
+        ? Array.from(collectExistingPageKeys(existingSchema.sections ?? [], startPageIdx + 1).labels)
+        : [];
+    const progress = prior ?? { page: startPageIdx, continuations: 0, labels: seededLabels, failures: 0 };
 
     let result: { batch: ExtractedBatch; truncated: boolean };
     try {
@@ -613,6 +652,7 @@ export class SmartFormService extends BaseDomainService<
       startPageIdx,
       claimed.getTitle(),
       new Set(progress.labels),
+      isRetryMode,
     );
     const labels = [...progress.labels, ...added];
 
@@ -1020,7 +1060,9 @@ Regras:
     startPageIdx: number,
     fallbackTitle: string,
     pageLabels: Set<string> = new Set(),
+    isRetryMode = false,
   ): { merged: SmartFormSchema; added: string[] } {
+    const targetPage = startPageIdx + 1;
     const sections = (existing.sections ?? []).map((sec) => ({ ...sec, fields: [...sec.fields] }));
     const seenFieldIds = new Set<string>();
     const seenSectionIds = new Set<string>();
@@ -1030,34 +1072,83 @@ Regras:
     }
     const unique = (base: string, seen: Set<string>) => {
       let id = base;
-      for (let n = 2; seen.has(id); n += 1) id = `${base}_p${startPageIdx + 1}_${n}`;
+      for (let n = 2; seen.has(id); n += 1) id = `${base}_p${targetPage}_${n}`;
       seen.add(id);
       return id;
     };
 
+    const existingPageKeys = collectExistingPageKeys(sections, targetPage);
+    const seenLabels = new Set<string>([...pageLabels, ...existingPageKeys.labels]);
+    const seenAcroforms = new Set<string>(existingPageKeys.acroforms);
+
+    const findInsertIndexForPage = (pageNum: number): number => {
+      let lastKnownPage = 1;
+      for (let i = 0; i < sections.length; i += 1) {
+        const effPage = getSectionPage(sections[i]) ?? lastKnownPage;
+        if (effPage > pageNum) return i;
+        lastKnownPage = effPage;
+      }
+      return sections.length;
+    };
+
     const added: string[] = [];
-    const seenLabels = new Set(pageLabels);
     for (const [sIdx, sec] of batch.sections.entries()) {
+      const secPage = sec.pageStart ?? targetPage;
       const fields: SmartFormField[] = [];
       for (const fld of sec.fields) {
         const key = fieldKey(fld);
-        if (key && seenLabels.has(key)) continue;
+        const acro = fld.acroformFieldName?.trim().toLowerCase();
+        if ((key && seenLabels.has(key)) || (acro && seenAcroforms.has(acro))) {
+          continue;
+        }
         if (key) {
           seenLabels.add(key);
           added.push(key);
         }
+        if (acro) {
+          seenAcroforms.add(acro);
+        }
         fields.push({ ...fld, id: unique(fld.id, seenFieldIds) });
+      }
+
+      const normalizedTitle = sec.title.trim().toLowerCase();
+      if (isRetryMode) {
+        const existingSamePageSec = sections.find(
+          (s) =>
+            (getSectionPage(s) ?? targetPage) === secPage &&
+            s.title.trim().toLowerCase() === normalizedTitle,
+        );
+        if (existingSamePageSec) {
+          existingSamePageSec.fields.push(...fields);
+          continue;
+        }
       }
 
       const last = sections[sections.length - 1];
       const continuesLast =
-        sIdx === 0 && pageLabels.size > 0 && last && last.title.trim().toLowerCase() === sec.title.trim().toLowerCase();
+        !isRetryMode &&
+        sIdx === 0 &&
+        pageLabels.size > 0 &&
+        last &&
+        last.title.trim().toLowerCase() === normalizedTitle;
       if (continuesLast) {
         last.fields.push(...fields);
         continue;
       }
       if (fields.length === 0 && sec.fields.length > 0) continue;
-      sections.push({ ...sec, id: unique(sec.id, seenSectionIds), fields });
+
+      const newSection: SmartFormSection = {
+        ...sec,
+        pageStart: secPage,
+        id: unique(sec.id, seenSectionIds),
+        fields,
+      };
+      if (isRetryMode) {
+        const insertAt = findInsertIndexForPage(secPage);
+        sections.splice(insertAt, 0, newSection);
+      } else {
+        sections.push(newSection);
+      }
     }
 
     const { extractProgress: _done, ...rest } = existing;

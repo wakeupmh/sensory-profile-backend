@@ -19,7 +19,7 @@ import {
   sanitizeExtractedBatch,
 } from '../SmartFormService';
 import { runWithScope } from '../../../infrastructure/database/requestScope';
-import { NotFoundError, ValidationError } from '../../../infrastructure/utils/errors/CustomErrors';
+import { ConflictError, NotFoundError, ValidationError } from '../../../infrastructure/utils/errors/CustomErrors';
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
 const CHILD_ID = '22222222-2222-4222-8222-222222222222';
@@ -490,6 +490,106 @@ describe('SmartFormService', () => {
       expect(afterRetry.getSchemaJson()?.failedPages).toBeUndefined();
       expect(afterRetry.getSchemaJson()?.retryPages).toBeUndefined();
       expect(afterRetry.getSchemaJson()?.compile?.status).toBe('pending');
+    });
+
+    it('rejects retryFailedPages while template is still parsing', async () => {
+      const { service, repo } = makeHarness();
+      statefulRepo(
+        repo,
+        makeTemplate({
+          pageCount: 3,
+          parsedPagesCount: 1,
+          status: 'parsing',
+          schemaJson: {
+            sections: [],
+            failedPages: [{ page: 2, reason: 'parse_error' }],
+          },
+        }),
+      );
+
+      await expect(service.retryFailedPages(TEMPLATE_ID, USER_ID)).rejects.toThrow(ConflictError);
+    });
+
+    it('deduplicates a retried truncated page keeping existing field IDs and inserts a retried middle page in order', async () => {
+      const { service, repo, bedrockSend } = makeHarness();
+      let current = makeTemplate({
+        pageCount: 3,
+        parsedPagesCount: 3,
+        status: 'ready',
+        schemaJson: {
+          sections: [
+            { id: 's1', title: 'Página 1', pageStart: 1, fields: [f('f_p1', 'Nome') as never] },
+            {
+              id: 's2',
+              title: 'Saúde',
+              pageStart: 2,
+              fields: [
+                {
+                  ...(f('f_p2_keep', 'Alergias') as never),
+                  target: { page: 2, box: { x: 0.1, y: 0.2, w: 0.5, h: 0.05 } },
+                },
+              ],
+            },
+            { id: 's3', title: 'Página 3', pageStart: 3, fields: [f('f_p3', 'Assinatura') as never] },
+          ],
+          failedPages: [{ page: 2, reason: 'truncated' }],
+        },
+      });
+      repo.findTemplateById.mockImplementation(async () => current);
+      repo.claimParsingBatch.mockImplementation(async () => current);
+      repo.updateTemplate.mockImplementation(async (_id, _uid, patch) => {
+        current = makeTemplate({
+          pageCount: 3,
+          parsedPagesCount: patch.parsedPagesCount ?? current.getParsedPagesCount(),
+          schemaJson: patch.schemaJson ?? current.getSchemaJson(),
+          status: patch.status ?? current.getStatus(),
+        });
+        return current;
+      });
+      repo.finishParsingBatch.mockImplementation(async (_id, input) => {
+        current = makeTemplate({
+          pageCount: 3,
+          parsedPagesCount: input.parsedPagesCount,
+          schemaJson: input.schemaJson,
+          status: input.status,
+        });
+        return current;
+      });
+
+      await service.retryFailedPages(TEMPLATE_ID, USER_ID);
+
+      // Re-reading page 2 repeats 'Alergias' with a different id, adds 'Medicação' in 'Saúde',
+      // and adds a second page-2 section 'Rotina' — must stay before 'Página 3' and keep 'f_p2_keep'.
+      bedrockSend.mockResolvedValueOnce(
+        reply(
+          JSON.stringify({
+            sections: [
+              {
+                id: 's2_retry',
+                title: 'Saúde',
+                pageStart: 2,
+                fields: [f('f_dup', 'Alergias'), f('f_med', 'Medicação')],
+              },
+              {
+                id: 's2_rotina',
+                title: 'Rotina',
+                pageStart: 2,
+                fields: [f('f_sono', 'Sono')],
+              },
+            ],
+          }),
+        ),
+      );
+
+      const afterRetry = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+      const schema = afterRetry.getSchemaJson()!;
+      expect(schema.sections.map((s) => s.title)).toEqual(['Página 1', 'Saúde', 'Rotina', 'Página 3']);
+      expect(schema.sections[1].fields.map((fld) => ({ id: fld.id, label: fld.label }))).toEqual([
+        { id: 'f_p2_keep', label: 'Alergias' },
+        { id: 'f_med', label: 'Medicação' },
+      ]);
+      expect(schema.sections[2].fields.map((fld) => fld.label)).toEqual(['Sono']);
+      expect(schema.failedPages).toBeUndefined();
     });
 
     it('reads the same page again after a passing AI failure', async () => {
