@@ -457,10 +457,21 @@ describe('Step 2 compiler safety invariants', () => {
     expect(passesSemanticGuard('Nome:', 'Dados', 'Nome')).toBe(false);
   });
 
-  it('refines audience so clinical and office fields do not leak as caregiver', () => {
+  it('refines audience safely: regex never marks office alone and caregiver questions stay caregiver', () => {
+    // Explicit clinical markers stay professional
     expect(refineAudience({ label: 'Hipótese Diagnóstica', originalLabel: 'HIPÓTESE DIAGNÓSTICA:' }, 'Avaliação', 'Protocolo', 'caregiver')).toBe('professional');
     expect(refineAudience({ label: 'CRM', originalLabel: 'CRM:' }, 'Identificação do Profissional', 'Anexo', 'caregiver')).toBe('professional');
-    expect(refineAudience({ label: 'Nº PRONTUÁRIO', originalLabel: 'Nº PRONTUÁRIO:' }, 'Cabeçalho', 'Ficha', 'caregiver')).toBe('office');
+    // Regex alone NEVER marks 'office' (which hides the field); requires model 'office' + explicit internal marker
+    expect(refineAudience({ label: 'Uso interno', originalLabel: 'USO INTERNO:' }, 'Cabeçalho', 'Ficha', 'caregiver')).toBe('caregiver');
+    expect(refineAudience({ label: 'Uso interno', originalLabel: 'USO INTERNO:' }, 'Cabeçalho', 'Ficha', null)).toBe('caregiver');
+    expect(refineAudience({ label: 'Uso interno', originalLabel: 'USO INTERNO:' }, 'Cabeçalho', 'Ficha', 'office')).toBe('office');
+    // Cartão SUS, recepção, queixa principal, conduta em casa e perguntas da família em anamnese fonoaudiológica -> caregiver
+    expect(refineAudience({ label: 'Cartão SUS', originalLabel: 'Nº Cartão SUS:' }, 'Identificação', 'Ficha', 'office')).toBe('caregiver');
+    expect(refineAudience({ label: 'Recepção', originalLabel: 'Recepção:' }, 'Cabeçalho', 'Ficha', 'office')).toBe('caregiver');
+    expect(refineAudience({ label: 'Queixa principal', originalLabel: 'Queixa principal:' }, 'História', 'Anamnese Fonoaudiológica', 'caregiver')).toBe('caregiver');
+    expect(refineAudience({ label: 'Como é a conduta da criança em casa?', originalLabel: 'Como é a conduta da criança em casa?' }, 'Comportamento', 'Anamnese Fonoaudiológica', 'caregiver')).toBe('caregiver');
+    expect(refineAudience({ label: 'Com que idade andou?', originalLabel: 'Com que idade andou?' }, 'Desenvolvimento Motor', 'Anamnese Fonoaudiológica', 'caregiver')).toBe('caregiver');
+    expect(refineAudience({ label: 'Com que idade andou?', originalLabel: 'Com que idade andou?' }, 'Desenvolvimento Motor', 'Avaliação Fonoaudiológica', null)).toBe('caregiver');
     expect(refineAudience({ label: 'Nome do paciente', originalLabel: 'Nome completo do paciente:' }, 'Identificação', 'Avaliação Fonoaudiológica', 'caregiver')).toBe('caregiver');
   });
 });

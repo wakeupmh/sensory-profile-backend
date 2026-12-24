@@ -210,36 +210,42 @@ export function passesSemanticGuard(
   return true;
 }
 
-const OFFICE_FIELD_RE =
-  /\b(uso interno|uso exclusivo|protocolo interno|n[ºo°]?\s*prontuario|prontuario\s*n[ºo°]?|n[ºo°]?\s*cartao\s*sus|cartao\s*sus|unidade de saude|carimbo da unidade|responsavel pelo atendimento|recepcao|triagem administrativa)\b/;
+const STRICT_OFFICE_CONFIRM_RE =
+  /\b(uso interno|uso exclusivo|protocolo interno|carimbo da unidade|triagem administrativa)\b/;
 const PROFESSIONAL_FIELD_RE =
-  /\b(crm|crp|crefono|crefito|conselho de classe|hipotese diagnostica|diagnostico fonoaudiologico|diagnostico fisioterapico|conduta|exame fisico|exame psiquico|ausculta|grbasi|forca muscular|\badm\b|\bfm\b|assinatura e carimbo|carimbo medico|carimbo profissional|parecer tecnico|objetivos terapeuticos|plano terapeutico|incorporado ao servico|encaminhamento profissional|avaliacao fonoaudiologica|avaliacao fisioterapica|cid\s*10?|queixa principal|\bqp\b|\bhda\b|motricidade orofacial|tonus muscular|postura estatica|dinamica respiratoria|aspectos vocais|ressonancia vocal|articulacao temporomandibular)\b/;
+  /\b(crm|crp|crefono|crefito|conselho de classe|hipotese diagnostica|diagnostico fonoaudiologico|diagnostico fisioterapico|conduta medica|conduta terapeutica|conduta clinica|exame fisico|exame psiquico|ausculta|grbasi|forca muscular|\badm\b|\bfm\b|assinatura e carimbo|carimbo medico|carimbo profissional|parecer tecnico|objetivos terapeuticos|plano terapeutico|incorporado ao servico|encaminhamento profissional|avaliacao fonoaudiologica|avaliacao fisioterapica|cid\s*10?|\bqp\b|\bhda\b|motricidade orofacial|tonus muscular|postura estatica|dinamica respiratoria|aspectos vocais|ressonancia vocal|articulacao temporomandibular)\b/;
 const PROFESSIONAL_SECTION_RE =
-  /\b(identificacao do profissional|dados do profissional|avaliacao fonoaudiologica|avaliacao fisioterapica|exame fisico|exame psiquico|conduta|hipotese diagnostica|parecer|planejamento educacional individualizado|pei|registro de atendimento em saude mental|solicitacao medica)\b/;
+  /\b(identificacao do profissional|dados do profissional|avaliacao fonoaudiologica|avaliacao fisioterapica|exame fisico|exame psiquico|conduta medica|conduta terapeutica|hipotese diagnostica|parecer tecnico|planejamento educacional individualizado|pei|registro de atendimento em saude mental|solicitacao medica)\b/;
 const CAREGIVER_OVERRIDE_RE =
-  /\b(nome completo do paciente|nome do paciente|nome da crianca|nome do aluno|data de nascimento|endereco|bairro|cep|telefone|celular|e mail|nome da mae|nome do pai|responsavel legal|beneficiario|solicitante|dados bancarios|banco|agencia|conta corrente|assinatura do responsavel|assinatura do beneficiario|assinatura dos pais)\b/;
+  /\b(nome completo do paciente|nome do paciente|nome da crianca|nome do aluno|data de nascimento|cartao sus|n[ºo°]?\s*cartao\s*sus|endereco|bairro|cep|telefone|celular|e mail|nome da mae|nome do pai|responsavel legal|beneficiario|solicitante|dados bancarios|banco|agencia|conta corrente|assinatura do responsavel|assinatura do beneficiario|assinatura dos pais)\b/;
 
 /**
- * Combines the model's audience classification with deterministic clinical and
- * administrative markers so clinical fields do not silently leak as caregiver.
+ * Combines the model's audience classification with deterministic clinical
+ * markers. Regex alone NEVER marks a field as 'office' (which hides it from
+ * the caregiver), and form titles alone never turn caregiver questions into
+ * 'professional'. When in doubt, defaults to 'caregiver'.
  */
 export function refineAudience(
   field: Pick<SmartFormField, 'label' | 'originalLabel'>,
   sectionTitle: string,
-  formTitle: string,
+  _formTitle: string,
   modelAudience: SmartFormFieldAudience | null | undefined,
 ): SmartFormFieldAudience {
   const printed = normalize(`${field.originalLabel ?? ''} ${field.label ?? ''}`);
   const section = normalize(sectionTitle);
-  const form = normalize(formTitle);
 
-  if (OFFICE_FIELD_RE.test(printed)) return 'office';
-  if (CAREGIVER_OVERRIDE_RE.test(printed)) return modelAudience ?? 'caregiver';
-  if (PROFESSIONAL_FIELD_RE.test(printed)) return 'professional';
-  if (modelAudience === 'professional' || modelAudience === 'office') return modelAudience;
-  if (PROFESSIONAL_SECTION_RE.test(section) || (PROFESSIONAL_SECTION_RE.test(form) && !/\b(identificacao|dados pessoais|dados do paciente)\b/.test(section))) {
-    return 'professional';
+  if (CAREGIVER_OVERRIDE_RE.test(printed)) {
+    if (modelAudience === 'professional' && /\b(identificacao do profissional|dados do profissional)\b/.test(section)) {
+      return 'professional';
+    }
+    return 'caregiver';
   }
+  if (modelAudience === 'office' && STRICT_OFFICE_CONFIRM_RE.test(printed)) {
+    return 'office';
+  }
+  if (PROFESSIONAL_FIELD_RE.test(printed)) return 'professional';
+  if (modelAudience === 'professional') return 'professional';
+  if (PROFESSIONAL_SECTION_RE.test(section)) return 'professional';
   return 'caregiver';
 }
 
@@ -263,9 +269,9 @@ Regras para "plainQuestion" (AJUDA SIMPLES OPCIONAL EXIBIDA ABAIXO DO ORIGINAL):
 Regras para "example": uma cena concreta do cotidiano começando com "Ex.:", seguindo as mesmas regras de sujeito e fidelidade. Use null em campos simples de dados pessoais ou clínicos técnicos.
 
 Regras para "audience":
-- "office": caixas de uso interno, recepção, número de prontuário, nº cartão SUS em cabeçalho administrativo, cálculos/pontuação, carimbo da unidade.
-- "professional": campos preenchidos pelo médico, fonoaudiólogo, fisioterapeuta, psicólogo, TO ou equipe escolar (ex.: CRM/CRP/CREFONO, CID, hipótese diagnóstica, conduta, exame físico/psíquico, GRBASI, ADM, FM, ausculta, objetivos terapêuticos, assinatura/carimbo profissional, solicitações médicas de terapia).
-- "caregiver": dados e perguntas respondidos pelos pais/cuidadores/responsável/beneficiário.
+- "office": APENAS caixas explicitamente marcadas para uso interno/exclusivo da unidade, protocolo interno, carimbo da unidade ou triagem administrativa. NUNCA marque Cartão SUS ou recepção como "office"; na dúvida, use "caregiver".
+- "professional": campos preenchidos pelo médico, fonoaudiólogo, fisioterapeuta, psicólogo, TO ou equipe escolar (ex.: CRM/CRP/CREFONO, CID, hipótese diagnóstica, conduta clínica/médica, exame físico/psíquico, GRBASI, ADM, FM, ausculta, objetivos terapêuticos, assinatura/carimbo profissional, solicitações médicas de terapia). Perguntas sobre o dia a dia, queixa trazida pela família ou desenvolvimento da criança são "caregiver" mesmo em formulários clínicos.
+- "caregiver": dados e perguntas respondidos pelos pais/cuidadores/responsável/beneficiário. Na dúvida, use "caregiver".
 
 Regras para "autoValue": "today" somente para data do teste/da avaliação/do preenchimento/de hoje. Caso contrário null.
 
