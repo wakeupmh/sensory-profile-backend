@@ -76,7 +76,7 @@ interface PartRow {
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
 function personalize(text: string, firstName: string): string {
-  return text.replace(/\{crianca\}/gi, firstName || 'a criança');
+  return text.replace(/\{crian[cç]a\}/gi, firstName || 'a criança');
 }
 
 /**
@@ -144,7 +144,7 @@ export class SmartFormPartService {
       const scale = f as SmartFormField & { scaleMin?: number; scaleMax?: number; scaleMinLabel?: string; scaleMaxLabel?: string };
       return {
         id: f.id,
-        question: personalize(f.plainQuestion || f.label, firstName),
+        question: personalize(f.originalLabel || f.label, firstName),
         example: f.example ? personalize(f.example, firstName) : null,
         type: f.type,
         options,
