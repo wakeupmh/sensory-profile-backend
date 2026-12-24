@@ -36,6 +36,7 @@ router.use(authMiddleware);
 router.post('/', uploadUrlLimiter, controller.requestTemplateUpload.bind(controller));
 router.get('/', controller.listTemplates.bind(controller));
 router.post('/:id/parse', smartFormParseLimiter, requireConsent, controller.startParsing.bind(controller));
+router.post('/:id/retry-failed-pages', smartFormParseLimiter, requireConsent, controller.retryFailedPages.bind(controller));
 router.get('/:id', controller.getTemplate.bind(controller));
 router.get('/:id/source-url', controller.getTemplateSourceUrls.bind(controller));
 router.delete('/:id', controller.deleteTemplate.bind(controller));

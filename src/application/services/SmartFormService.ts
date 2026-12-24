@@ -14,6 +14,7 @@ import {
   validateConversationTurnOutput,
 } from './smartFormConversation';
 import {
+  ConflictError,
   NotFoundError,
   ServiceUnavailableError,
   ValidationError,
@@ -330,6 +331,43 @@ export interface TemplateSourceUrls {
   pageDownloadUrls: string[];
 }
 
+function removeFailedPage(
+  existing: SmartFormPageFailure[] | undefined,
+  page: number,
+): SmartFormPageFailure[] | undefined {
+  if (!existing?.length) return undefined;
+  const next = existing.filter((item) => item.page !== page);
+  return next.length > 0 ? next : undefined;
+}
+
+function getSectionPage(sec: SmartFormSection): number | undefined {
+  if (typeof sec.pageStart === 'number' && Number.isFinite(sec.pageStart)) {
+    return sec.pageStart;
+  }
+  const fieldPage = sec.fields.find((f) => typeof f.target?.page === 'number')?.target?.page;
+  return typeof fieldPage === 'number' && Number.isFinite(fieldPage) ? fieldPage : undefined;
+}
+
+function collectExistingPageKeys(
+  sections: SmartFormSection[],
+  targetPage: number,
+): { labels: Set<string>; acroLabelPairs: Set<string> } {
+  const labels = new Set<string>();
+  const acroLabelPairs = new Set<string>();
+  for (const sec of sections) {
+    const secPage = getSectionPage(sec);
+    for (const fld of sec.fields) {
+      const fldPage = fld.target?.page ?? secPage;
+      if (fldPage !== targetPage) continue;
+      const key = fieldKey(fld);
+      if (key) labels.add(key);
+      const acro = fld.acroformFieldName?.trim().toLowerCase();
+      if (acro && key) acroLabelPairs.add(`${acro}::${key}`);
+    }
+  }
+  return { labels, acroLabelPairs };
+}
+
 export class SmartFormService extends BaseDomainService<
   SmartFormSubmission,
   SmartFormSubmissionCreateInput,
@@ -455,6 +493,50 @@ export class SmartFormService extends BaseDomainService<
   }
 
   /**
+   * Queues ONLY the pages previously recorded in `schemaJson.failedPages` for
+   * targeted re-reading, preserving every already-extracted section and field.
+   */
+  async retryFailedPages(templateId: string, userId: string): Promise<SmartFormTemplate> {
+    const existing = await this.smartFormRepo.findTemplateById(templateId, userId);
+    if (!existing) throw new NotFoundError('Modelo de formulário', templateId);
+
+    if (existing.getStatus() === 'parsing') {
+      throw new ConflictError(
+        'A leitura deste formulário ainda está em andamento. Aguarde terminar antes de reler páginas com falha.',
+      );
+    }
+
+    const schema = existing.getSchemaJson();
+    const failedPageNums = Array.from(
+      new Set(
+        (schema?.failedPages ?? [])
+          .map((f) => f.page)
+          .filter((p) => Number.isInteger(p) && p >= 1 && p <= existing.getPageCount()),
+      ),
+    ).sort((a, b) => a - b);
+
+    if (failedPageNums.length === 0) {
+      throw new ValidationError('Não há páginas com falha para ler novamente');
+    }
+
+    const { extractProgress: _cleared, ...restSchema } = schema ?? { sections: [] };
+    void _cleared;
+    const nextSchema: SmartFormSchema = {
+      ...restSchema,
+      retryPages: failedPageNums,
+    };
+
+    const updated = await this.smartFormRepo.updateTemplate(templateId, userId, {
+      status: 'parsing',
+      parsingStartedAt: null,
+      errorMessage: null,
+      schemaJson: nextSchema,
+    });
+    if (!updated) throw new NotFoundError('Modelo de formulário', templateId);
+    return updated;
+  }
+
+  /**
    * Returns the template, advancing at most `MAX_PAGES_PER_PARSE_BATCH` pages
    * when status is `parsing`. Atomic claim guarantees concurrent client polls
    * never invoke Bedrock twice for the same batch and keeps every Lambda
@@ -470,14 +552,23 @@ export class SmartFormService extends BaseDomainService<
       return template;
     }
 
-    const startPageIdx = claimed.getParsedPagesCount();
-    if (startPageIdx >= claimed.getPageCount()) {
+    const existingSchema = claimed.getSchemaJson() ?? { sections: [] };
+    const retryQueue = existingSchema.retryPages ?? [];
+    const isRetryMode = retryQueue.length > 0;
+    const startPageIdx = isRetryMode ? retryQueue[0] - 1 : claimed.getParsedPagesCount();
+
+    if (!isRetryMode && startPageIdx >= claimed.getPageCount()) {
       return this.advanceCompile(claimed);
     }
-    const endPageIdx = Math.min(startPageIdx + MAX_PAGES_PER_PARSE_BATCH, claimed.getPageCount());
-    const existingSchema = claimed.getSchemaJson() ?? { sections: [] };
+    const endPageIdx = isRetryMode
+      ? startPageIdx + 1
+      : Math.min(startPageIdx + MAX_PAGES_PER_PARSE_BATCH, claimed.getPageCount());
     const prior = existingSchema.extractProgress?.page === startPageIdx ? existingSchema.extractProgress : undefined;
-    const progress = prior ?? { page: startPageIdx, continuations: 0, labels: [], failures: 0 };
+    const seededLabels =
+      !prior && isRetryMode
+        ? Array.from(collectExistingPageKeys(existingSchema.sections ?? [], startPageIdx + 1).labels)
+        : [];
+    const progress = prior ?? { page: startPageIdx, continuations: 0, labels: seededLabels, failures: 0 };
 
     let result: { batch: ExtractedBatch; truncated: boolean };
     try {
@@ -493,13 +584,37 @@ export class SmartFormService extends BaseDomainService<
       if (failures < MAX_EXTRACT_FAILURES) {
         // A passing outage or timeout: the next poll reads the same page again.
         const retry = await this.smartFormRepo.finishParsingBatch(templateId, {
-          parsedPagesCount: startPageIdx,
+          parsedPagesCount: claimed.getParsedPagesCount(),
           schemaJson: { ...existingSchema, extractProgress: { ...progress, failures } },
           status: 'parsing',
           errorMessage: null,
           claimedAt: claimed.getParsingStartedAt(),
         });
         return retry ?? claimed;
+      }
+
+      if (isRetryMode) {
+        const remainingRetries = retryQueue.slice(1);
+        const { extractProgress: _cleared, retryPages: _oldQueue, ...baseSchema } = existingSchema;
+        void _cleared;
+        void _oldQueue;
+        const stillFailed: SmartFormSchema = {
+          ...baseSchema,
+          failedPages: appendFailedPage(existingSchema.failedPages, startPageIdx + 1, 'parse_error'),
+          ...(remainingRetries.length > 0 ? { retryPages: remainingRetries } : {}),
+        };
+        const queueDone = remainingRetries.length === 0;
+        const hasFieldsNow = stillFailed.sections.some((sec) => sec.fields.length > 0);
+        const compileAfter = queueDone && hasFieldsNow;
+        const nextStatus = queueDone && !compileAfter ? 'ready' : 'parsing';
+        const continued = await this.smartFormRepo.finishParsingBatch(templateId, {
+          parsedPagesCount: claimed.getPageCount(),
+          schemaJson: compileAfter ? startCompile(stillFailed) : stillFailed,
+          status: nextStatus,
+          errorMessage: null,
+          claimedAt: claimed.getParsingStartedAt(),
+        });
+        return continued ?? claimed;
       }
 
       const hasPriorFields = existingSchema.sections.some((sec) => sec.fields.length > 0);
@@ -537,6 +652,7 @@ export class SmartFormService extends BaseDomainService<
       startPageIdx,
       claimed.getTitle(),
       new Set(progress.labels),
+      isRetryMode,
     );
     const labels = [...progress.labels, ...added];
 
@@ -557,10 +673,15 @@ export class SmartFormService extends BaseDomainService<
         ...merged,
         failedPages: appendFailedPage(merged.failedPages, startPageIdx + 1, 'truncated'),
       };
+    } else if (isRetryMode && !continuePage) {
+      finalMerged = {
+        ...merged,
+        failedPages: removeFailedPage(merged.failedPages, startPageIdx + 1),
+      };
     }
     if (continuePage) {
       const next = await this.smartFormRepo.finishParsingBatch(templateId, {
-        parsedPagesCount: startPageIdx,
+        parsedPagesCount: claimed.getParsedPagesCount(),
         schemaJson: {
           ...merged,
           extractProgress: { page: startPageIdx, continuations: progress.continuations + 1, labels, failures: 0 },
@@ -570,6 +691,28 @@ export class SmartFormService extends BaseDomainService<
         claimedAt: claimed.getParsingStartedAt(),
       });
       return next ?? claimed;
+    }
+
+    if (isRetryMode) {
+      const remainingRetries = retryQueue.slice(1);
+      const { retryPages: _doneQueue, ...cleanedSchema } = finalMerged;
+      void _doneQueue;
+      const retryNextSchema: SmartFormSchema = {
+        ...cleanedSchema,
+        ...(remainingRetries.length > 0 ? { retryPages: remainingRetries } : {}),
+      };
+      const queueDone = remainingRetries.length === 0;
+      const hasFields = retryNextSchema.sections.some((sec) => sec.fields.length > 0);
+      const compileNext = queueDone && hasFields;
+      const nextStatus = queueDone && !compileNext ? 'ready' : 'parsing';
+      const finished = await this.smartFormRepo.finishParsingBatch(templateId, {
+        parsedPagesCount: Math.max(claimed.getParsedPagesCount(), endPageIdx),
+        schemaJson: compileNext ? startCompile(retryNextSchema) : retryNextSchema,
+        status: nextStatus,
+        errorMessage: null,
+        claimedAt: claimed.getParsingStartedAt(),
+      });
+      return finished ?? claimed;
     }
 
     // Once every page is extracted, the template stays in `parsing` while
@@ -917,7 +1060,9 @@ Regras:
     startPageIdx: number,
     fallbackTitle: string,
     pageLabels: Set<string> = new Set(),
+    isRetryMode = false,
   ): { merged: SmartFormSchema; added: string[] } {
+    const targetPage = startPageIdx + 1;
     const sections = (existing.sections ?? []).map((sec) => ({ ...sec, fields: [...sec.fields] }));
     const seenFieldIds = new Set<string>();
     const seenSectionIds = new Set<string>();
@@ -927,18 +1072,38 @@ Regras:
     }
     const unique = (base: string, seen: Set<string>) => {
       let id = base;
-      for (let n = 2; seen.has(id); n += 1) id = `${base}_p${startPageIdx + 1}_${n}`;
+      for (let n = 2; seen.has(id); n += 1) id = `${base}_p${targetPage}_${n}`;
       seen.add(id);
       return id;
     };
 
+    const existingPageKeys = isRetryMode
+      ? collectExistingPageKeys(sections, targetPage)
+      : { labels: new Set<string>(), acroLabelPairs: new Set<string>() };
+    const seenLabels = new Set<string>([...pageLabels, ...existingPageKeys.labels]);
+
+    const findInsertIndexForPage = (pageNum: number): number => {
+      let lastKnownPage = 1;
+      for (let i = 0; i < sections.length; i += 1) {
+        const effPage = getSectionPage(sections[i]) ?? lastKnownPage;
+        if (effPage > pageNum) return i;
+        lastKnownPage = effPage;
+      }
+      return sections.length;
+    };
+
     const added: string[] = [];
-    const seenLabels = new Set(pageLabels);
     for (const [sIdx, sec] of batch.sections.entries()) {
+      const secPage = sec.pageStart ?? targetPage;
       const fields: SmartFormField[] = [];
       for (const fld of sec.fields) {
         const key = fieldKey(fld);
-        if (key && seenLabels.has(key)) continue;
+        const acro = fld.acroformFieldName?.trim().toLowerCase();
+        const isExistingAcroMatch =
+          isRetryMode && Boolean(acro && key && existingPageKeys.acroLabelPairs.has(`${acro}::${key}`));
+        if ((key && seenLabels.has(key)) || isExistingAcroMatch) {
+          continue;
+        }
         if (key) {
           seenLabels.add(key);
           added.push(key);
@@ -946,15 +1111,44 @@ Regras:
         fields.push({ ...fld, id: unique(fld.id, seenFieldIds) });
       }
 
+      const normalizedTitle = sec.title.trim().toLowerCase();
+      if (isRetryMode) {
+        const existingSamePageSec = sections.find(
+          (s) =>
+            (getSectionPage(s) ?? targetPage) === secPage &&
+            s.title.trim().toLowerCase() === normalizedTitle,
+        );
+        if (existingSamePageSec) {
+          existingSamePageSec.fields.push(...fields);
+          continue;
+        }
+      }
+
       const last = sections[sections.length - 1];
       const continuesLast =
-        sIdx === 0 && pageLabels.size > 0 && last && last.title.trim().toLowerCase() === sec.title.trim().toLowerCase();
+        !isRetryMode &&
+        sIdx === 0 &&
+        pageLabels.size > 0 &&
+        last &&
+        last.title.trim().toLowerCase() === normalizedTitle;
       if (continuesLast) {
         last.fields.push(...fields);
         continue;
       }
       if (fields.length === 0 && sec.fields.length > 0) continue;
-      sections.push({ ...sec, id: unique(sec.id, seenSectionIds), fields });
+
+      const newSection: SmartFormSection = {
+        ...sec,
+        pageStart: secPage,
+        id: unique(sec.id, seenSectionIds),
+        fields,
+      };
+      if (isRetryMode) {
+        const insertAt = findInsertIndexForPage(secPage);
+        sections.splice(insertAt, 0, newSection);
+      } else {
+        sections.push(newSection);
+      }
     }
 
     const { extractProgress: _done, ...rest } = existing;
