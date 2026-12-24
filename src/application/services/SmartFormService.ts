@@ -351,9 +351,9 @@ function getSectionPage(sec: SmartFormSection): number | undefined {
 function collectExistingPageKeys(
   sections: SmartFormSection[],
   targetPage: number,
-): { labels: Set<string>; acroforms: Set<string> } {
+): { labels: Set<string>; acroLabelPairs: Set<string> } {
   const labels = new Set<string>();
-  const acroforms = new Set<string>();
+  const acroLabelPairs = new Set<string>();
   for (const sec of sections) {
     const secPage = getSectionPage(sec);
     for (const fld of sec.fields) {
@@ -362,10 +362,10 @@ function collectExistingPageKeys(
       const key = fieldKey(fld);
       if (key) labels.add(key);
       const acro = fld.acroformFieldName?.trim().toLowerCase();
-      if (acro) acroforms.add(acro);
+      if (acro && key) acroLabelPairs.add(`${acro}::${key}`);
     }
   }
-  return { labels, acroforms };
+  return { labels, acroLabelPairs };
 }
 
 export class SmartFormService extends BaseDomainService<
@@ -1077,9 +1077,10 @@ Regras:
       return id;
     };
 
-    const existingPageKeys = collectExistingPageKeys(sections, targetPage);
+    const existingPageKeys = isRetryMode
+      ? collectExistingPageKeys(sections, targetPage)
+      : { labels: new Set<string>(), acroLabelPairs: new Set<string>() };
     const seenLabels = new Set<string>([...pageLabels, ...existingPageKeys.labels]);
-    const seenAcroforms = new Set<string>(existingPageKeys.acroforms);
 
     const findInsertIndexForPage = (pageNum: number): number => {
       let lastKnownPage = 1;
@@ -1098,15 +1099,14 @@ Regras:
       for (const fld of sec.fields) {
         const key = fieldKey(fld);
         const acro = fld.acroformFieldName?.trim().toLowerCase();
-        if ((key && seenLabels.has(key)) || (acro && seenAcroforms.has(acro))) {
+        const isExistingAcroMatch =
+          isRetryMode && Boolean(acro && key && existingPageKeys.acroLabelPairs.has(`${acro}::${key}`));
+        if ((key && seenLabels.has(key)) || isExistingAcroMatch) {
           continue;
         }
         if (key) {
           seenLabels.add(key);
           added.push(key);
-        }
-        if (acro) {
-          seenAcroforms.add(acro);
         }
         fields.push({ ...fld, id: unique(fld.id, seenFieldIds) });
       }
