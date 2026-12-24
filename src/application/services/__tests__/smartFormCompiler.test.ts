@@ -4,8 +4,12 @@ import {
   applyCompileChunk,
   assignScaleGroups,
   buildCompileUserMessage,
+  isNumberWidgetBlocked,
   isWidgetCompatible,
   mapInstrumentResponse,
+  normalizeChildToken,
+  passesSemanticGuard,
+  refineAudience,
   sanitizeWidgetUnit,
   startCompile,
 } from '../smartFormCompiler';
@@ -54,7 +58,7 @@ function makeSchema(): SmartFormSchema {
 }
 
 describe('assignScaleGroups', () => {
-  it('groups ≥3 choice fields sharing identical options and leaves others alone', () => {
+  it('groups ≥3 choice fields sharing identical options (with >=3 substantive levels) and never groups binary Sim/Não', () => {
     const out = assignScaleGroups(makeSchema());
     expect(out.scaleGroups).toHaveLength(1);
     const [group] = out.scaleGroups!;
@@ -62,6 +66,29 @@ describe('assignScaleGroups', () => {
     const aud = out.sections[1].fields;
     expect(aud.every((f) => f.scaleGroupId === group.id)).toBe(true);
     expect(out.sections[0].fields.find((f) => f.id === 'sexo')?.scaleGroupId).toBeNull();
+
+    // Binary Sim/Não (even 4 repeated items or padded with "Não se aplica") must NEVER become a scaleGroup
+    const binarySchema: SmartFormSchema = {
+      sections: [
+        {
+          id: 's_bin',
+          title: 'Triagem',
+          fields: ['b1', 'b2', 'b3', 'b4'].map((id) => ({
+            id,
+            label: `Pergunta ${id}`,
+            type: 'single_choice' as const,
+            options: [
+              { value: 's', label: 'Sim' },
+              { value: 'n', label: 'Não' },
+              { value: 'na', label: 'Não se aplica' },
+            ],
+          })),
+        },
+      ],
+    };
+    const binOut = assignScaleGroups(binarySchema);
+    expect(binOut.scaleGroups).toEqual([]);
+    expect(binOut.sections[0].fields.every((f) => f.scaleGroupId === null)).toBe(true);
   });
 });
 
@@ -230,10 +257,10 @@ describe('widget choice', () => {
     expect(COMPILER_SYSTEM_PROMPT).toContain('"widgetUnit"');
   });
 
-  it('the user message tells the model which fields belong to a scale', () => {
+  it('the user message sends short per-chunk IDs (c0..cN) and tells the model which fields belong to a scale', () => {
     const msg = buildCompileUserMessage(assignScaleGroups(widgetSchema()), 0, 50);
-    expect(msg).toContain('"id":"grupo_a","section":"Rotina","printed":"Item A","type":"single_choice","options":["x","y","z"],"scale":true');
-    expect(msg).toContain('"id":"texto","section":"Rotina","printed":"Texto curto","type":"text","scale":false');
+    expect(msg).toContain('"id":"c9","section":"Rotina","printed":"Item A","type":"single_choice","options":["x","y","z"],"scale":true');
+    expect(msg).toContain('"id":"c0","section":"Rotina","printed":"Texto curto","type":"text","scale":false');
   });
 
   it('keeps a valid widget on fields of the matching type, with a trimmed unit only for number', () => {
@@ -339,5 +366,101 @@ describe('widget choice', () => {
   it('keeps the compile version so existing templates are not recompiled', () => {
     const s = startCompile(widgetSchema());
     expect(s.compile?.version).toBe(2);
+  });
+});
+
+describe('Step 2 compiler safety invariants', () => {
+  it('scopes updates strictly to the current chunk and maps short IDs c0..cN without cross-page overwrites', () => {
+    const schema: SmartFormSchema = {
+      formTitle: 'Anamnese',
+      sections: [
+        {
+          id: 'p1',
+          title: 'Medicação',
+          fields: [
+            { id: 'fld_1', label: 'DOSAGEM', originalLabel: 'DOSAGEM', type: 'text' },
+            { id: 'fld_2', label: 'MOTIVO DA CONSULTA', originalLabel: 'MOTIVO DA CONSULTA', type: 'textarea' },
+          ],
+        },
+        {
+          id: 'p3',
+          title: 'Parto',
+          fields: [
+            { id: 'fld_1_p3_2', label: 'Nasceu de cabeça?', originalLabel: 'NASCEU DE CABEÇA?', type: 'boolean' },
+            { id: 'fld_2_p3_2', label: 'Foi cesariana?', originalLabel: 'FOI CESARIANA?', type: 'boolean' },
+          ],
+        },
+      ],
+    };
+
+    const s0 = startCompile(schema);
+    // Chunk 1 (cursor 0, size 2): uses short IDs c0, c1
+    const s1 = applyCompileChunk(
+      s0,
+      {
+        fields: [
+          { id: 'c0', plainQuestion: 'Quanto do remédio toma por vez?', audience: 'caregiver' },
+          { id: 'c1', plainQuestion: 'Por que procurou a consulta?', audience: 'caregiver' },
+        ],
+      },
+      2,
+    );
+    expect(s1.sections[0].fields[0].plainQuestion).toBe('Quanto do remédio toma por vez?');
+
+    // Chunk 2 (cursor 2, size 2): even if model strips suffix and sends "fld_1", page 1 MUST NOT be overwritten!
+    const s2 = applyCompileChunk(
+      s1,
+      {
+        fields: [
+          { id: 'fld_1', plainQuestion: 'SOBRESCRITA INDEVIDA', audience: 'caregiver' },
+          { id: 'c0', plainQuestion: 'A cabeça saiu primeiro no parto?', audience: 'caregiver' },
+          { id: 'c1', plainQuestion: 'O parto foi por cirurgia cesariana?', audience: 'caregiver' },
+        ],
+      },
+      2,
+    );
+    expect(s2.sections[0].fields[0].plainQuestion).toBe('Quanto do remédio toma por vez?');
+    expect(s2.sections[1].fields[0].plainQuestion).toBe('A cabeça saiu primeiro no parto?');
+    expect(s2.sections[1].fields[1].plainQuestion).toBe('O parto foi por cirurgia cesariana?');
+  });
+
+  it('normalizes {Criança} with cedilla to {crianca}', () => {
+    expect(normalizeChildToken('Como {Criança} dorme?')).toBe('Como {crianca} dorme?');
+    const s = startCompile(makeSchema());
+    const next = applyCompileChunk(s, {
+      fields: [{ id: 'c0', plainQuestion: 'Qual é o primeiro nome de {Criança}?' }],
+    });
+    expect(next.sections[0].fields[0].plainQuestion).toBe('Qual é o primeiro nome de {crianca}?');
+  });
+
+  it('blocks number widget on banking, phone, document, code and dosage fields', () => {
+    for (const lbl of ['Nº da Agência', 'Conta Corrente', 'Telefone', 'CPF', 'CEP', 'CRM', 'Carteirinha', 'Dosagem']) {
+      expect(isNumberWidgetBlocked({ label: lbl, originalLabel: lbl })).toBe(true);
+      expect(isWidgetCompatible('number', { type: 'text', label: lbl, originalLabel: lbl })).toBe(false);
+    }
+    expect(isWidgetCompatible('number', { type: 'text', label: 'Quantas sessões por semana?', originalLabel: 'N.º de sessões semanais:' })).toBe(true);
+  });
+
+  it('rejects semantic drift in plainQuestion (subject swap, invented frequency, lost age milestone, inverted negation)', () => {
+    // Subject swap during pregnancy
+    expect(passesSemanticGuard('ECLÂMPSE', 'DOENÇAS DURANTE A GESTAÇÃO', '{crianca} teve eclampsia?')).toBe(false);
+    // Invented frequency
+    expect(passesSemanticGuard('VÔMITOS?', 'Saúde', '{crianca} vomita com frequência?')).toBe(false);
+    // Lost age milestone
+    expect(passesSemanticGuard('ANDOU?', 'MARCOS DO DESENVOLVIMENTO — COM QUE IDADE?', '{crianca} andou?')).toBe(false);
+    expect(passesSemanticGuard('ANDOU?', 'MARCOS DO DESENVOLVIMENTO — COM QUE IDADE?', 'Com que idade {crianca} começou a andar?')).toBe(true);
+    // Softened intensity
+    expect(passesSemanticGuard('DORME EXAGERADAMENTE OU DORME MUITO POUCO?', 'Sono', '{crianca} dorme muito ou pouco?')).toBe(false);
+    // Inverted pathology/negation
+    expect(passesSemanticGuard('Possui alguma alteração na dentição?', 'Saúde bucal', 'Há dentição?')).toBe(false);
+    // Identical to printed (redundant)
+    expect(passesSemanticGuard('Nome:', 'Dados', 'Nome')).toBe(false);
+  });
+
+  it('refines audience so clinical and office fields do not leak as caregiver', () => {
+    expect(refineAudience({ label: 'Hipótese Diagnóstica', originalLabel: 'HIPÓTESE DIAGNÓSTICA:' }, 'Avaliação', 'Protocolo', 'caregiver')).toBe('professional');
+    expect(refineAudience({ label: 'CRM', originalLabel: 'CRM:' }, 'Identificação do Profissional', 'Anexo', 'caregiver')).toBe('professional');
+    expect(refineAudience({ label: 'Nº PRONTUÁRIO', originalLabel: 'Nº PRONTUÁRIO:' }, 'Cabeçalho', 'Ficha', 'caregiver')).toBe('office');
+    expect(refineAudience({ label: 'Nome do paciente', originalLabel: 'Nome completo do paciente:' }, 'Identificação', 'Avaliação Fonoaudiológica', 'caregiver')).toBe('caregiver');
   });
 });
