@@ -441,6 +441,57 @@ describe('SmartFormService', () => {
       expect(started.getSchemaJson()?.sourceOrigin).toBe('photo');
     });
 
+    it('re-reads ONLY failed pages via retryFailedPages without losing previously extracted sections', async () => {
+      const { service, repo, bedrockSend } = makeHarness();
+      let current = makeTemplate({
+        pageCount: 3,
+        parsedPagesCount: 3,
+        status: 'ready',
+        schemaJson: {
+          sections: [{ id: 's1', title: 'Página 1', pageStart: 1, fields: [f('f1', 'Nome') as never] }],
+          failedPages: [{ page: 3, reason: 'parse_error' }],
+        },
+      });
+      repo.findTemplateById.mockImplementation(async () => current);
+      repo.claimParsingBatch.mockImplementation(async () => current);
+      repo.updateTemplate.mockImplementation(async (_id, _uid, patch) => {
+        current = makeTemplate({
+          pageCount: 3,
+          parsedPagesCount: patch.parsedPagesCount ?? current.getParsedPagesCount(),
+          schemaJson: patch.schemaJson ?? current.getSchemaJson(),
+          status: patch.status ?? current.getStatus(),
+        });
+        return current;
+      });
+      repo.finishParsingBatch.mockImplementation(async (_id, input) => {
+        current = makeTemplate({
+          pageCount: 3,
+          parsedPagesCount: input.parsedPagesCount,
+          schemaJson: input.schemaJson,
+          status: input.status,
+        });
+        return current;
+      });
+
+      const queued = await service.retryFailedPages(TEMPLATE_ID, USER_ID);
+      expect(queued.getStatus()).toBe('parsing');
+      expect(queued.getSchemaJson()?.retryPages).toEqual([3]);
+
+      bedrockSend.mockResolvedValueOnce(
+        reply(JSON.stringify({ sections: [{ id: 's3', title: 'Página 3', pageStart: 3, fields: [f('f3', 'Assinatura')] }] })),
+      );
+      const afterRetry = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+      expect(bedrockSend).toHaveBeenCalledTimes(1);
+      // Must have requested page 3 specifically
+      const sentText = JSON.stringify(bedrockSend.mock.calls[0][0].input.messages[0].content);
+      expect(sentText).toContain('páginas 3 até 3');
+      // Previously extracted page 1 is preserved, page 3 merged, failedPages cleared, compile queued
+      expect(afterRetry.getSchemaJson()?.sections.map((s) => s.title)).toEqual(['Página 1', 'Página 3']);
+      expect(afterRetry.getSchemaJson()?.failedPages).toBeUndefined();
+      expect(afterRetry.getSchemaJson()?.retryPages).toBeUndefined();
+      expect(afterRetry.getSchemaJson()?.compile?.status).toBe('pending');
+    });
+
     it('reads the same page again after a passing AI failure', async () => {
       const { service, repo, bedrockSend } = makeHarness();
       statefulRepo(repo, makeTemplate({ pageCount: 2, parsedPagesCount: 0, status: 'parsing' }));

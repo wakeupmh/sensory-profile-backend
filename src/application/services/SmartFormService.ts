@@ -330,6 +330,15 @@ export interface TemplateSourceUrls {
   pageDownloadUrls: string[];
 }
 
+function removeFailedPage(
+  existing: SmartFormPageFailure[] | undefined,
+  page: number,
+): SmartFormPageFailure[] | undefined {
+  if (!existing?.length) return undefined;
+  const next = existing.filter((item) => item.page !== page);
+  return next.length > 0 ? next : undefined;
+}
+
 export class SmartFormService extends BaseDomainService<
   SmartFormSubmission,
   SmartFormSubmissionCreateInput,
@@ -455,6 +464,44 @@ export class SmartFormService extends BaseDomainService<
   }
 
   /**
+   * Queues ONLY the pages previously recorded in `schemaJson.failedPages` for
+   * targeted re-reading, preserving every already-extracted section and field.
+   */
+  async retryFailedPages(templateId: string, userId: string): Promise<SmartFormTemplate> {
+    const existing = await this.smartFormRepo.findTemplateById(templateId, userId);
+    if (!existing) throw new NotFoundError('Modelo de formulário', templateId);
+
+    const schema = existing.getSchemaJson();
+    const failedPageNums = Array.from(
+      new Set(
+        (schema?.failedPages ?? [])
+          .map((f) => f.page)
+          .filter((p) => Number.isInteger(p) && p >= 1 && p <= existing.getPageCount()),
+      ),
+    ).sort((a, b) => a - b);
+
+    if (failedPageNums.length === 0) {
+      throw new ValidationError('Não há páginas com falha para ler novamente');
+    }
+
+    const { extractProgress: _cleared, ...restSchema } = schema ?? { sections: [] };
+    void _cleared;
+    const nextSchema: SmartFormSchema = {
+      ...restSchema,
+      retryPages: failedPageNums,
+    };
+
+    const updated = await this.smartFormRepo.updateTemplate(templateId, userId, {
+      status: 'parsing',
+      parsingStartedAt: null,
+      errorMessage: null,
+      schemaJson: nextSchema,
+    });
+    if (!updated) throw new NotFoundError('Modelo de formulário', templateId);
+    return updated;
+  }
+
+  /**
    * Returns the template, advancing at most `MAX_PAGES_PER_PARSE_BATCH` pages
    * when status is `parsing`. Atomic claim guarantees concurrent client polls
    * never invoke Bedrock twice for the same batch and keeps every Lambda
@@ -470,12 +517,17 @@ export class SmartFormService extends BaseDomainService<
       return template;
     }
 
-    const startPageIdx = claimed.getParsedPagesCount();
-    if (startPageIdx >= claimed.getPageCount()) {
+    const existingSchema = claimed.getSchemaJson() ?? { sections: [] };
+    const retryQueue = existingSchema.retryPages ?? [];
+    const isRetryMode = retryQueue.length > 0;
+    const startPageIdx = isRetryMode ? retryQueue[0] - 1 : claimed.getParsedPagesCount();
+
+    if (!isRetryMode && startPageIdx >= claimed.getPageCount()) {
       return this.advanceCompile(claimed);
     }
-    const endPageIdx = Math.min(startPageIdx + MAX_PAGES_PER_PARSE_BATCH, claimed.getPageCount());
-    const existingSchema = claimed.getSchemaJson() ?? { sections: [] };
+    const endPageIdx = isRetryMode
+      ? startPageIdx + 1
+      : Math.min(startPageIdx + MAX_PAGES_PER_PARSE_BATCH, claimed.getPageCount());
     const prior = existingSchema.extractProgress?.page === startPageIdx ? existingSchema.extractProgress : undefined;
     const progress = prior ?? { page: startPageIdx, continuations: 0, labels: [], failures: 0 };
 
@@ -493,13 +545,37 @@ export class SmartFormService extends BaseDomainService<
       if (failures < MAX_EXTRACT_FAILURES) {
         // A passing outage or timeout: the next poll reads the same page again.
         const retry = await this.smartFormRepo.finishParsingBatch(templateId, {
-          parsedPagesCount: startPageIdx,
+          parsedPagesCount: claimed.getParsedPagesCount(),
           schemaJson: { ...existingSchema, extractProgress: { ...progress, failures } },
           status: 'parsing',
           errorMessage: null,
           claimedAt: claimed.getParsingStartedAt(),
         });
         return retry ?? claimed;
+      }
+
+      if (isRetryMode) {
+        const remainingRetries = retryQueue.slice(1);
+        const { extractProgress: _cleared, retryPages: _oldQueue, ...baseSchema } = existingSchema;
+        void _cleared;
+        void _oldQueue;
+        const stillFailed: SmartFormSchema = {
+          ...baseSchema,
+          failedPages: appendFailedPage(existingSchema.failedPages, startPageIdx + 1, 'parse_error'),
+          ...(remainingRetries.length > 0 ? { retryPages: remainingRetries } : {}),
+        };
+        const queueDone = remainingRetries.length === 0;
+        const hasFieldsNow = stillFailed.sections.some((sec) => sec.fields.length > 0);
+        const compileAfter = queueDone && hasFieldsNow;
+        const nextStatus = queueDone && !compileAfter ? 'ready' : 'parsing';
+        const continued = await this.smartFormRepo.finishParsingBatch(templateId, {
+          parsedPagesCount: claimed.getPageCount(),
+          schemaJson: compileAfter ? startCompile(stillFailed) : stillFailed,
+          status: nextStatus,
+          errorMessage: null,
+          claimedAt: claimed.getParsingStartedAt(),
+        });
+        return continued ?? claimed;
       }
 
       const hasPriorFields = existingSchema.sections.some((sec) => sec.fields.length > 0);
@@ -557,10 +633,15 @@ export class SmartFormService extends BaseDomainService<
         ...merged,
         failedPages: appendFailedPage(merged.failedPages, startPageIdx + 1, 'truncated'),
       };
+    } else if (isRetryMode && !continuePage) {
+      finalMerged = {
+        ...merged,
+        failedPages: removeFailedPage(merged.failedPages, startPageIdx + 1),
+      };
     }
     if (continuePage) {
       const next = await this.smartFormRepo.finishParsingBatch(templateId, {
-        parsedPagesCount: startPageIdx,
+        parsedPagesCount: claimed.getParsedPagesCount(),
         schemaJson: {
           ...merged,
           extractProgress: { page: startPageIdx, continuations: progress.continuations + 1, labels, failures: 0 },
@@ -570,6 +651,28 @@ export class SmartFormService extends BaseDomainService<
         claimedAt: claimed.getParsingStartedAt(),
       });
       return next ?? claimed;
+    }
+
+    if (isRetryMode) {
+      const remainingRetries = retryQueue.slice(1);
+      const { retryPages: _doneQueue, ...cleanedSchema } = finalMerged;
+      void _doneQueue;
+      const retryNextSchema: SmartFormSchema = {
+        ...cleanedSchema,
+        ...(remainingRetries.length > 0 ? { retryPages: remainingRetries } : {}),
+      };
+      const queueDone = remainingRetries.length === 0;
+      const hasFields = retryNextSchema.sections.some((sec) => sec.fields.length > 0);
+      const compileNext = queueDone && hasFields;
+      const nextStatus = queueDone && !compileNext ? 'ready' : 'parsing';
+      const finished = await this.smartFormRepo.finishParsingBatch(templateId, {
+        parsedPagesCount: Math.max(claimed.getParsedPagesCount(), endPageIdx),
+        schemaJson: compileNext ? startCompile(retryNextSchema) : retryNextSchema,
+        status: nextStatus,
+        errorMessage: null,
+        claimedAt: claimed.getParsingStartedAt(),
+      });
+      return finished ?? claimed;
     }
 
     // Once every page is extracted, the template stays in `parsing` while

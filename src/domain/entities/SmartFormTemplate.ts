@@ -219,6 +219,8 @@ export interface SmartFormSchema {
   sourceOrigin?: SmartFormSourceOrigin;
   /** 1-based pages that failed extraction or remained cut short and require manual review. */
   failedPages?: SmartFormPageFailure[];
+  /** 1-based queue of failed pages currently scheduled for targeted re-reading. */
+  retryPages?: number[];
 }
 
 export interface SmartFormTemplateProps {

@@ -54,6 +54,16 @@ export class SmartFormController {
     });
   });
 
+  retryFailedPages = asyncHandler(async (req: Request, res: Response) => {
+    assertValidId(req.params.id, 'template');
+    const userId = requireOwnUserId(req);
+    logger.info(`[smartForm.retryFailedPages] userId=${userId} templateId=${req.params.id}`);
+    const template = await this.smartFormService.retryFailedPages(req.params.id, userId);
+    jsonResponse(res, template.toJSON(), 202, {
+      message: 'Releitura das páginas com falha iniciada',
+    });
+  });
+
   getTemplate = asyncHandler(async (req: Request, res: Response) => {
     assertValidId(req.params.id, 'template');
     const userId = requireOwnUserId(req);
