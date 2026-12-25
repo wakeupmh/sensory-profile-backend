@@ -7,7 +7,7 @@ import {
   isNumberWidgetBlocked,
   isWidgetCompatible,
   mapInstrumentResponse,
-  matchesPrintedEcho,
+  echoPointsToNeighbor,
   normalizeChildToken,
   passesSemanticGuard,
   refineAudience,
@@ -476,16 +476,18 @@ describe('Step 2 compiler safety invariants', () => {
     expect(refineAudience({ label: 'Nome do paciente', originalLabel: 'Nome completo do paciente:' }, 'Identificação', 'Avaliação Fonoaudiológica', 'caregiver')).toBe('caregiver');
   });
 
-  it('requires printed text echo to keep plainQuestion/example and discards neighbor-field slips', () => {
+  it('discards entries whose printed echo belongs to a neighbor field and keeps the rest', () => {
     expect(COMPILER_SYSTEM_PROMPT).toContain('"printed"');
 
     // Direct helper checks
-    expect(matchesPrintedEcho('Mastigação:', 'Mastigação')).toBe(true);
-    expect(matchesPrintedEcho('Mastigação:', 'Deglutição', ['Mastigação:', 'Deglutição:'])).toBe(false);
-    expect(matchesPrintedEcho('Nome do pai:', 'Nome da mãe:', ['Nome do pai:', 'Nome da mãe:'])).toBe(false);
-    expect(matchesPrintedEcho('Telefone residencial:', 'Telefone celular:', ['Telefone residencial:', 'Telefone celular:'])).toBe(false);
-    expect(matchesPrintedEcho('Mastigação:', null)).toBe(false);
-    expect(matchesPrintedEcho('Mastigação:', '')).toBe(false);
+    expect(echoPointsToNeighbor('Mastigação:', 'Mastigação', ['Mastigação:', 'Deglutição:'])).toBe(false);
+    expect(echoPointsToNeighbor('Mastigação:', 'Deglutição', ['Mastigação:', 'Deglutição:'])).toBe(true);
+    expect(echoPointsToNeighbor('Nome do pai:', 'Nome da mãe:', ['Nome do pai:', 'Nome da mãe:'])).toBe(true);
+    expect(echoPointsToNeighbor('Telefone residencial:', 'Telefone celular:', ['Telefone residencial:', 'Telefone celular:'])).toBe(true);
+    // No proof of a slip: missing copy, text from nowhere, or a repeated label
+    expect(echoPointsToNeighbor('Mastigação:', null, ['Mastigação:', 'Deglutição:'])).toBe(false);
+    expect(echoPointsToNeighbor('Mastigação:', 'cópia exata do printed enviado', ['Mastigação:', 'Deglutição:'])).toBe(false);
+    expect(echoPointsToNeighbor('Sessões semanais:', 'Sessões semanais', ['Sessões semanais:', 'Sessões semanais:'])).toBe(false);
 
     const photoSchema: SmartFormSchema = {
       formTitle: 'Anamnese Alimentar',
@@ -523,7 +525,7 @@ describe('Step 2 compiler safety invariants', () => {
           audience: 'professional',
           widget: 'date',
         },
-        // Missing printed echo → plainQuestion and example discarded (unverified)
+        // Missing printed echo → no proof of a slip, help kept
         {
           id: 'c2',
           plainQuestion: 'Como funciona o intestino de {crianca}?',
@@ -551,9 +553,8 @@ describe('Step 2 compiler safety invariants', () => {
     expect(f2.audience).toBe('caregiver');
     expect(f2.widget).toBeUndefined();
 
-    // Missing printed echo rejected for helper texts
-    expect(f3.plainQuestion).toBeNull();
-    expect(f3.example).toBeNull();
+    // Missing printed echo keeps the help, as before the echo existed
+    expect(f3.plainQuestion).toBe('Como funciona o intestino de {crianca}?');
 
     // Minor case/punctuation echo accepted
     expect(f4.plainQuestion).toBe('{crianca} tem alergia a algum alimento?');
