@@ -1403,7 +1403,8 @@ describe('SmartFormService', () => {
       expect(afterPage2.getSchemaJson()?.retryPages).toEqual([4]);
 
       // 2nd poll: page 4 hits the 5/5 daily cap mid-retry!
-      await expect(service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID)).rejects.toThrow(TooManyRequestsError);
+      // Must resolve: the client stops polling on the first failed request.
+      await expect(service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID)).resolves.toBeDefined();
 
       // CRITICAL INVARIANTS:
       // 1) Never turned into 'failed'; queues compilation of already-read fields (p1 + p2)
@@ -1448,6 +1449,11 @@ describe('SmartFormService', () => {
       // Calling retryFailedPages again when cap is already 5/5 throws 429 and leaves template 'ready'
       await expect(service.retryFailedPages(TEMPLATE_ID, USER_ID)).rejects.toThrow(TooManyRequestsError);
       expect(current.getStatus()).toBe('ready');
+
+      // Once the cap frees up, the same form accepts the retry again (never stuck in 'parsing')
+      persistedDailyPages = 0;
+      const requeued = await service.retryFailedPages(TEMPLATE_ID, USER_ID);
+      expect(requeued.getSchemaJson()?.retryPages).toEqual([4]);
 
       delete process.env.SMART_FORMS_DAILY_PAGE_LIMIT;
     });
@@ -1555,7 +1561,8 @@ describe('SmartFormService', () => {
         expect(current.getParsedPagesCount()).toBe(2);
 
         // Poll 3 on Day 1: tries page 3 -> hits 4/4 daily cap mid-first-parse!
-        await expect(service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID)).rejects.toThrow(TooManyRequestsError);
+        // Must resolve: the client stops polling on the first failed request.
+        await expect(service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID)).resolves.toBeDefined();
         expect(repo.failTemplateParsing).not.toHaveBeenCalled();
         // Existing failedPage (1: truncated) preserved AND unread pages (3, 4) added!
         expect(current.getSchemaJson()?.failedPages).toEqual([
@@ -1694,6 +1701,18 @@ describe('SmartFormService', () => {
         jest.useRealTimers();
         delete process.env.SMART_FORMS_DAILY_PAGE_LIMIT;
       }
+    });
+
+    it('still answers 429 and fails the template when the cap is reached before anything was read', async () => {
+      const { service, repo } = makeHarness();
+      repo.getDailyPagesRead.mockResolvedValue(DEFAULT_DAILY_PAGE_LIMIT);
+      const empty = makeTemplate({ pageCount: 2, pageS3Keys: ['p1', 'p2'], parsedPagesCount: 0, status: 'parsing', schemaJson: null });
+      repo.findTemplateById.mockResolvedValue(empty);
+      repo.claimParsingBatch.mockResolvedValue(empty);
+
+      await expect(service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID)).rejects.toThrow(TooManyRequestsError);
+      expect(repo.failTemplateParsing).toHaveBeenCalledTimes(1);
+      expect(repo.finishParsingBatch).not.toHaveBeenCalled();
     });
 
     it('enforces the persistent daily page cap across 5 re-reads and after deleting + re-uploading', async () => {

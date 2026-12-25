@@ -900,21 +900,24 @@ export class SmartFormService extends BaseDomainService<
               ...(nextFailedPages?.length ? { failedPages: nextFailedPages } : {}),
             };
 
+            // Not an error for the caller: clients stop polling on a failed
+            // request, which would strand the form in 'parsing'. The unread
+            // pages are reported through failedPages instead.
             const shouldCompile = hasPriorFields;
-            await this.smartFormRepo.finishParsingBatch(templateId, {
+            const halted = await this.smartFormRepo.finishParsingBatch(templateId, {
               parsedPagesCount: claimed.getPageCount(),
               schemaJson: shouldCompile ? startCompile(preservedSchema) : preservedSchema,
               status: shouldCompile ? 'parsing' : 'ready',
               errorMessage: limitErr.message,
               claimedAt: claimed.getParsingStartedAt(),
             });
-          } else {
-            await this.smartFormRepo.failTemplateParsing(
-              templateId,
-              limitErr.message,
-              claimed.getParsingStartedAt(),
-            );
+            return halted ?? claimed;
           }
+          await this.smartFormRepo.failTemplateParsing(
+            templateId,
+            limitErr.message,
+            claimed.getParsingStartedAt(),
+          );
         }
         throw limitErr;
       }
