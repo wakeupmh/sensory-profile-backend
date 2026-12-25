@@ -7,6 +7,7 @@ import {
   isNumberWidgetBlocked,
   isWidgetCompatible,
   mapInstrumentResponse,
+  matchesPrintedEcho,
   normalizeChildToken,
   passesSemanticGuard,
   refineAudience,
@@ -111,11 +112,11 @@ describe('startCompile + applyCompileChunk', () => {
       {
         knownInstrument: null,
         fields: [
-          { id: 'nome', plainQuestion: 'Qual é o primeiro nome de {crianca}?', example: null, audience: 'caregiver' },
-          { id: 'data_teste', plainQuestion: 'Data de hoje', audience: 'caregiver', autoValue: 'today' },
-          { id: 'examinador', plainQuestion: 'Nome do profissional', audience: 'professional' },
-          { id: 'sexo', plainQuestion: 123 }, // invalid → ignored
-          { id: 'ghost', plainQuestion: 'not in form' }, // unknown id → ignored
+          { id: 'nome', printed: 'Primeiro nome da criança', plainQuestion: 'Qual é o primeiro nome de {crianca}?', example: null, audience: 'caregiver' },
+          { id: 'data_teste', printed: 'Data do teste', plainQuestion: 'Data de hoje', audience: 'caregiver', autoValue: 'today' },
+          { id: 'examinador', printed: 'Nome do examinador', plainQuestion: 'Nome do profissional', audience: 'professional' },
+          { id: 'sexo', printed: 'Sexo', plainQuestion: 123 }, // invalid → ignored
+          { id: 'ghost', printed: 'ghost', plainQuestion: 'not in form' }, // unknown id → ignored
         ],
         scaleGroups: [
           {
@@ -340,7 +341,7 @@ describe('widget choice', () => {
   });
 
   it('turns unknown widget names into null without discarding the field plain text', () => {
-    const fields = applyWidgets([{ id: 'texto', plainQuestion: 'Qual o nome?', widget: 'carrossel', widgetUnit: 'x' }]);
+    const fields = applyWidgets([{ id: 'texto', printed: 'Texto curto', plainQuestion: 'Qual o nome?', widget: 'carrossel', widgetUnit: 'x' }]);
     expect(byId(fields, 'texto')).toMatchObject({ plainQuestion: 'Qual o nome?', widget: null, widgetUnit: null });
   });
 
@@ -399,8 +400,8 @@ describe('Step 2 compiler safety invariants', () => {
       s0,
       {
         fields: [
-          { id: 'c0', plainQuestion: 'Quanto do remédio toma por vez?', audience: 'caregiver' },
-          { id: 'c1', plainQuestion: 'Por que procurou a consulta?', audience: 'caregiver' },
+          { id: 'c0', printed: 'DOSAGEM', plainQuestion: 'Quanto do remédio toma por vez?', audience: 'caregiver' },
+          { id: 'c1', printed: 'MOTIVO DA CONSULTA', plainQuestion: 'Por que procurou a consulta?', audience: 'caregiver' },
         ],
       },
       2,
@@ -412,9 +413,9 @@ describe('Step 2 compiler safety invariants', () => {
       s1,
       {
         fields: [
-          { id: 'fld_1', plainQuestion: 'SOBRESCRITA INDEVIDA', audience: 'caregiver' },
-          { id: 'c0', plainQuestion: 'A cabeça saiu primeiro no parto?', audience: 'caregiver' },
-          { id: 'c1', plainQuestion: 'O parto foi por cirurgia cesariana?', audience: 'caregiver' },
+          { id: 'fld_1', printed: 'DOSAGEM', plainQuestion: 'SOBRESCRITA INDEVIDA', audience: 'caregiver' },
+          { id: 'c0', printed: 'NASCEU DE CABEÇA?', plainQuestion: 'A cabeça saiu primeiro no parto?', audience: 'caregiver' },
+          { id: 'c1', printed: 'FOI CESARIANA?', plainQuestion: 'O parto foi por cirurgia cesariana?', audience: 'caregiver' },
         ],
       },
       2,
@@ -428,7 +429,7 @@ describe('Step 2 compiler safety invariants', () => {
     expect(normalizeChildToken('Como {Criança} dorme?')).toBe('Como {crianca} dorme?');
     const s = startCompile(makeSchema());
     const next = applyCompileChunk(s, {
-      fields: [{ id: 'c0', plainQuestion: 'Qual é o primeiro nome de {Criança}?' }],
+      fields: [{ id: 'c0', printed: 'Primeiro nome da criança', plainQuestion: 'Qual é o primeiro nome de {Criança}?' }],
     });
     expect(next.sections[0].fields[0].plainQuestion).toBe('Qual é o primeiro nome de {crianca}?');
   });
@@ -473,5 +474,88 @@ describe('Step 2 compiler safety invariants', () => {
     expect(refineAudience({ label: 'Com que idade andou?', originalLabel: 'Com que idade andou?' }, 'Desenvolvimento Motor', 'Anamnese Fonoaudiológica', 'caregiver')).toBe('caregiver');
     expect(refineAudience({ label: 'Com que idade andou?', originalLabel: 'Com que idade andou?' }, 'Desenvolvimento Motor', 'Avaliação Fonoaudiológica', null)).toBe('caregiver');
     expect(refineAudience({ label: 'Nome do paciente', originalLabel: 'Nome completo do paciente:' }, 'Identificação', 'Avaliação Fonoaudiológica', 'caregiver')).toBe('caregiver');
+  });
+
+  it('requires printed text echo to keep plainQuestion/example and discards neighbor-field slips', () => {
+    expect(COMPILER_SYSTEM_PROMPT).toContain('"printed"');
+
+    // Direct helper checks
+    expect(matchesPrintedEcho('Mastigação:', 'Mastigação')).toBe(true);
+    expect(matchesPrintedEcho('Mastigação:', 'Deglutição', ['Mastigação:', 'Deglutição:'])).toBe(false);
+    expect(matchesPrintedEcho('Nome do pai:', 'Nome da mãe:', ['Nome do pai:', 'Nome da mãe:'])).toBe(false);
+    expect(matchesPrintedEcho('Telefone residencial:', 'Telefone celular:', ['Telefone residencial:', 'Telefone celular:'])).toBe(false);
+    expect(matchesPrintedEcho('Mastigação:', null)).toBe(false);
+    expect(matchesPrintedEcho('Mastigação:', '')).toBe(false);
+
+    const photoSchema: SmartFormSchema = {
+      formTitle: 'Anamnese Alimentar',
+      sections: [
+        {
+          id: 'sec_1',
+          title: 'Alimentação',
+          fields: [
+            { id: 'f1', label: 'Mastigação', originalLabel: 'Mastigação:', type: 'text' },
+            { id: 'f2', label: 'Deglutição', originalLabel: 'Deglutição:', type: 'text' },
+            { id: 'f3', label: 'Hábito intestinal', originalLabel: 'Hábito intestinal:', type: 'text' },
+            { id: 'f4', label: 'Alergias alimentares', originalLabel: 'Alergias alimentares:', type: 'text' },
+          ],
+        },
+      ],
+    };
+
+    const out = applyCompileChunk(startCompile(photoSchema), {
+      fields: [
+        // Matching printed echo → plainQuestion and example kept
+        {
+          id: 'c0',
+          printed: 'Mastigação:',
+          plainQuestion: 'Como {crianca} mastiga os alimentos?',
+          example: 'Ex.: mastiga bem ou engole pedaços inteiros',
+          audience: 'caregiver',
+          widget: 'longtext',
+        },
+        // Neighbor slip: id is c1 (Deglutição) but model echoed c2 (Hábito intestinal) → whole slipped update discarded
+        {
+          id: 'c1',
+          printed: 'Hábito intestinal:',
+          plainQuestion: 'Como é o cocô de {crianca}?',
+          example: 'Ex.: todos os dias, fezes macias',
+          audience: 'professional',
+          widget: 'date',
+        },
+        // Missing printed echo → plainQuestion and example discarded (unverified)
+        {
+          id: 'c2',
+          plainQuestion: 'Como funciona o intestino de {crianca}?',
+          example: 'Ex.: vai ao banheiro todo dia',
+          audience: 'caregiver',
+        },
+        // Punctuation/case variation only → kept
+        {
+          id: 'c3',
+          printed: 'alergias alimentares',
+          plainQuestion: '{crianca} tem alergia a algum alimento?',
+          audience: 'caregiver',
+        },
+      ],
+    });
+
+    const [f1, f2, f3, f4] = out.sections[0].fields;
+    expect(f1.plainQuestion).toBe('Como {crianca} mastiga os alimentos?');
+    expect(f1.example).toBe('Ex.: mastiga bem ou engole pedaços inteiros');
+    expect(f1.widget).toBe('longtext');
+
+    // Slipped neighbor record completely rejected
+    expect(f2.plainQuestion).toBeNull();
+    expect(f2.example).toBeNull();
+    expect(f2.audience).toBe('caregiver');
+    expect(f2.widget).toBeUndefined();
+
+    // Missing printed echo rejected for helper texts
+    expect(f3.plainQuestion).toBeNull();
+    expect(f3.example).toBeNull();
+
+    // Minor case/punctuation echo accepted
+    expect(f4.plainQuestion).toBe('{crianca} tem alergia a algum alimento?');
   });
 });

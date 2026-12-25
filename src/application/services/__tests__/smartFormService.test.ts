@@ -771,7 +771,7 @@ describe('SmartFormService', () => {
       );
 
       bedrockSend.mockResolvedValueOnce(
-        bedrockText({ fields: [{ id: 'f1', plainQuestion: 'Qual o nome de {crianca}?', audience: 'caregiver' }] }),
+        bedrockText({ fields: [{ id: 'f1', printed: 'Nome', plainQuestion: 'Qual o nome de {crianca}?', audience: 'caregiver' }] }),
       );
       const ok = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
       expect(ok.getStatus()).toBe('ready');
