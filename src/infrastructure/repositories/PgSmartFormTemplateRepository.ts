@@ -163,6 +163,32 @@ export class PgSmartFormTemplateRepository {
     return result.rows.length === 0 ? null : this.toTemplate(result.rows[0]);
   }
 
+  async getDailyPagesRead(userId: string, usageDay: string): Promise<number> {
+    const result = await pool.query<{ pages_read: number }>(
+      `SELECT pages_read
+       FROM smart_form_daily_page_usage
+       WHERE user_id = $1 AND usage_day = $2`,
+      [userId, usageDay],
+    );
+    return Number(result.rows[0]?.pages_read ?? 0);
+  }
+
+  async incrementDailyPagesRead(userId: string, usageDay: string, pages: number): Promise<number> {
+    const increment = Math.max(0, Math.trunc(pages));
+    if (increment === 0) return this.getDailyPagesRead(userId, usageDay);
+    const result = await pool.query<{ pages_read: number }>(
+      `INSERT INTO smart_form_daily_page_usage (user_id, usage_day, pages_read, updated_at)
+       VALUES ($1, $2, $3, CURRENT_TIMESTAMP)
+       ON CONFLICT (user_id, usage_day)
+       DO UPDATE SET
+         pages_read = smart_form_daily_page_usage.pages_read + EXCLUDED.pages_read,
+         updated_at = CURRENT_TIMESTAMP
+       RETURNING pages_read`,
+      [userId, usageDay, increment],
+    );
+    return Number(result.rows[0]?.pages_read ?? increment);
+  }
+
   async deleteTemplate(id: string, userId: string): Promise<boolean> {
     const { sql, params } = TEMPLATE_TABLE.deleteById(id, userId);
     const result = await pool.query(sql, params);

@@ -75,10 +75,57 @@ export interface ConverseTextRequest {
   timeoutMs?: number;
 }
 
+export interface BedrockTokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadInputTokens: number;
+  cacheWriteInputTokens: number;
+}
+
+/**
+ * Estimates AWS Bedrock on-demand USD cost for one Converse call based on
+ * published per-1M-token rates (us-east-1 cross-region inference profiles).
+ */
+export function estimateBedrockCostUsd(modelId: string, usage: BedrockTokenUsage): number {
+  const id = modelId.toLowerCase();
+  // Rates in USD per 1,000,000 tokens
+  let inRate = 0.06;
+  let outRate = 0.24;
+  let cacheReadRate = 0.015;
+  let cacheWriteRate = 0.06;
+
+  if (id.includes('claude-sonnet-4')) {
+    inRate = 3.0;
+    outRate = 15.0;
+    cacheReadRate = 0.3;
+    cacheWriteRate = 3.75;
+  } else if (id.includes('claude-haiku-4')) {
+    inRate = 1.0;
+    outRate = 5.0;
+    cacheReadRate = 0.1;
+    cacheWriteRate = 1.25;
+  } else if (id.includes('nova-pro')) {
+    inRate = 0.8;
+    outRate = 3.2;
+    cacheReadRate = 0.2;
+    cacheWriteRate = 0.8;
+  }
+
+  const usd =
+    (usage.inputTokens * inRate +
+      usage.outputTokens * outRate +
+      usage.cacheReadInputTokens * cacheReadRate +
+      usage.cacheWriteInputTokens * cacheWriteRate) /
+    1_000_000;
+  return Math.round(usd * 1_000_000) / 1_000_000;
+}
+
 export interface ConverseTextResult {
   text: string;
   /** True when the model stopped at maxTokens: the text is cut short. */
   truncated: boolean;
+  usage: BedrockTokenUsage;
+  latencyMs: number;
 }
 
 function buildRequest(req: ConverseTextRequest, withCache: boolean) {
@@ -144,12 +191,20 @@ export async function converseText(req: ConverseTextRequest): Promise<ConverseTe
     );
   }
 
-  const usage = (response as { usage?: Record<string, number | undefined> }).usage ?? {};
+  const rawUsage = (response as { usage?: Record<string, number | undefined> }).usage ?? {};
+  const usage: BedrockTokenUsage = {
+    inputTokens: rawUsage.inputTokens ?? 0,
+    outputTokens: rawUsage.outputTokens ?? 0,
+    cacheReadInputTokens: rawUsage.cacheReadInputTokens ?? 0,
+    cacheWriteInputTokens: rawUsage.cacheWriteInputTokens ?? 0,
+  };
+  const latencyMs = Date.now() - started;
+  const costUsd = estimateBedrockCostUsd(req.modelId, usage);
   const stopReason = (response as { stopReason?: string }).stopReason;
   logger.info(
-    `[bedrock] ${req.label} model=${req.modelId} ms=${Date.now() - started} stop=${stopReason ?? '-'} ` +
-      `in=${usage.inputTokens ?? '-'} out=${usage.outputTokens ?? '-'} ` +
-      `cacheRead=${usage.cacheReadInputTokens ?? 0} cacheWrite=${usage.cacheWriteInputTokens ?? 0}`,
+    `[bedrock] ${req.label} model=${req.modelId} ms=${latencyMs} stop=${stopReason ?? '-'} ` +
+      `in=${rawUsage.inputTokens ?? '-'} out=${rawUsage.outputTokens ?? '-'} ` +
+      `cacheRead=${usage.cacheReadInputTokens} cacheWrite=${usage.cacheWriteInputTokens} costUsd=${costUsd.toFixed(6)}`,
   );
 
   const text = extractConverseText(response);
@@ -157,7 +212,7 @@ export async function converseText(req: ConverseTextRequest): Promise<ConverseTe
     logger.warn(`[bedrock] ${req.label}: empty response`);
     throw new ServiceUnavailableError(AI_UNAVAILABLE_MESSAGE, 'bedrock');
   }
-  return { text, truncated: stopReason === 'max_tokens' };
+  return { text, truncated: stopReason === 'max_tokens', usage, latencyMs };
 }
 
 /** First {...} in a reply, tolerating ```json fences and prose around it. */

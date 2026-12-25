@@ -75,6 +75,8 @@ const ACCOUNT_SCOPED_DELETES = [
   // O registro do consentimento (LGPD Art. 11/14) sai com a conta.
   `DELETE FROM consents WHERE user_id = $1`,
   `DELETE FROM smart_form_templates WHERE user_id = $1`,
+  // Contador diário de páginas lidas do Smart Forms (não zera ao apagar modelo, mas sai quando a conta inteira é eliminada).
+  `DELETE FROM smart_form_daily_page_usage WHERE user_id = $1`,
   // Marcas de "última visita" do profissional no painel de pacientes.
   `DELETE FROM professional_child_views WHERE viewer_user_id = $1`,
   // "Obrigado" que esta pessoa deu a notas de outras pessoas: sai com ela.

@@ -68,6 +68,7 @@ const ERASED_DIRECTLY = new Set([
   'voice_notes.user_id',
   'consents.user_id',
   'smart_form_templates.user_id',
+  'smart_form_daily_page_usage.user_id',
   'goal_comments.author_user_id',
   'goal_comment_thanks.user_id',
   'care_handoffs.author_user_id',

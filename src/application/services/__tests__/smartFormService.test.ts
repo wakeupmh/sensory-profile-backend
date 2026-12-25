@@ -13,13 +13,25 @@ import { SmartFormRepository } from '../../../domain/repositories/SmartFormRepos
 import { S3StorageService } from '../../../infrastructure/storage/S3StorageService';
 import { ConsolidatedReportService } from '../ConsolidatedReportService';
 import {
+  DEFAULT_DAILY_PAGE_LIMIT,
+  LEGACY_EXTRACTION_SYSTEM_PROMPT,
   MAX_PAGES_PER_PARSE_BATCH,
   MAX_SMART_FORM_BYTES,
+  SONNET_EXTRACTION_SYSTEM_PROMPT,
   SmartFormService,
+  accumulateUsage,
+  getExtractMaxTokens,
+  getExtractionSystemPrompt,
   sanitizeExtractedBatch,
 } from '../SmartFormService';
+import { estimateBedrockCostUsd } from '../../../infrastructure/ai/bedrockConverse';
 import { runWithScope } from '../../../infrastructure/database/requestScope';
-import { ConflictError, NotFoundError, ValidationError } from '../../../infrastructure/utils/errors/CustomErrors';
+import {
+  ConflictError,
+  NotFoundError,
+  TooManyRequestsError,
+  ValidationError,
+} from '../../../infrastructure/utils/errors/CustomErrors';
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
 const CHILD_ID = '22222222-2222-4222-8222-222222222222';
@@ -84,6 +96,8 @@ function makeHarness() {
     claimParsingBatch: jest.fn(),
     finishParsingBatch: jest.fn(),
     failTemplateParsing: jest.fn(),
+    getDailyPagesRead: jest.fn().mockResolvedValue(0),
+    incrementDailyPagesRead: jest.fn().mockResolvedValue(1),
     deleteTemplate: jest.fn(),
     save: jest.fn(),
     findById: jest.fn(),
@@ -1119,6 +1133,466 @@ describe('SmartFormService', () => {
 
       expect(repo.deleteTemplate).toHaveBeenCalledWith(TEMPLATE_ID, USER_ID);
       expect(storage.deleteObject).toHaveBeenCalledTimes(6); // 1 source + 5 pages
+    });
+  });
+
+  describe('Step 3: extraction model split, daily page limit, usage/cost tracking, and dependsOn', () => {
+    const savedEnv = { ...process.env };
+    afterEach(() => {
+      process.env = { ...savedEnv };
+    });
+
+    it('defaults extraction, compile and conversation to Nova Lite, and lets BEDROCK_SMART_FORMS_EXTRACT_MODEL_ID override ONLY extraction', async () => {
+      delete process.env.BEDROCK_SMART_FORMS_EXTRACT_MODEL_ID;
+      delete process.env.BEDROCK_SMART_FORMS_MODEL_ID;
+      delete process.env.BEDROCK_MODEL_ID;
+      const { service, repo, bedrockSend } = makeHarness();
+
+      expect(service.getExtractModelId()).toBe('us.amazon.nova-lite-v1:0');
+      expect(service.getModelId()).toBe('us.amazon.nova-lite-v1:0');
+
+      process.env.BEDROCK_SMART_FORMS_EXTRACT_MODEL_ID = 'us.anthropic.claude-sonnet-4-6';
+      expect(service.getExtractModelId()).toBe('us.anthropic.claude-sonnet-4-6');
+      expect(service.getModelId()).toBe('us.amazon.nova-lite-v1:0');
+
+      let current = makeTemplate({ pageCount: 1, pageS3Keys: ['k1'], parsedPagesCount: 0, status: 'parsing' });
+      repo.findTemplateById.mockImplementation(async () => current);
+      repo.claimParsingBatch.mockImplementation(async () => current);
+      repo.finishParsingBatch.mockImplementation(async (_id, input) => {
+        current = makeTemplate({
+          pageCount: 1,
+          pageS3Keys: ['k1'],
+          parsedPagesCount: input.parsedPagesCount,
+          schemaJson: input.schemaJson,
+          status: input.status,
+        });
+        return current;
+      });
+
+      bedrockSend
+        .mockResolvedValueOnce({
+          output: { message: { content: [{ text: JSON.stringify({ sections: [{ id: 's', title: 'S', fields: [{ id: 'f1', label: 'Nome', type: 'text' }] }] }) }] } },
+          stopReason: 'end_turn',
+          usage: { inputTokens: 1500, outputTokens: 300, cacheReadInputTokens: 0, cacheWriteInputTokens: 0 },
+        })
+        .mockResolvedValueOnce({
+          output: { message: { content: [{ text: JSON.stringify({ fields: [{ id: 'f1', plainQuestion: null, audience: 'caregiver' }] }) }] } },
+          stopReason: 'end_turn',
+          usage: { inputTokens: 400, outputTokens: 100, cacheReadInputTokens: 0, cacheWriteInputTokens: 0 },
+        });
+
+      // Extract turn uses Sonnet 4.6
+      const afterExtract = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+      expect(bedrockSend.mock.calls[0][0].input.modelId).toBe('us.anthropic.claude-sonnet-4-6');
+      expect(afterExtract.getSchemaJson()?.usageSummary?.extractModelId).toBe('us.anthropic.claude-sonnet-4-6');
+      expect(afterExtract.getSchemaJson()?.usageSummary?.extractTokens.inputTokens).toBe(1500);
+
+      // Compile turn stays on Nova Lite and accumulates total cost
+      const afterCompile = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+      expect(bedrockSend.mock.calls[1][0].input.modelId).toBe('us.amazon.nova-lite-v1:0');
+      const summary = afterCompile.getSchemaJson()?.usageSummary;
+      expect(summary?.compileModelId).toBe('us.amazon.nova-lite-v1:0');
+      expect(summary?.compileCalls).toBe(1);
+      expect(summary?.estimatedCostUsd).toBeGreaterThan(0.008);
+    });
+
+    it('uses legacy prompt and 5000 maxTokens for Nova Lite, and Step 3 prompt and 7000 maxTokens only for Claude', async () => {
+      expect(getExtractionSystemPrompt('us.amazon.nova-lite-v1:0')).toBe(LEGACY_EXTRACTION_SYSTEM_PROMPT);
+      expect(getExtractMaxTokens('us.amazon.nova-lite-v1:0')).toBe(5000);
+      expect(getExtractionSystemPrompt('us.anthropic.claude-sonnet-4-6')).toBe(SONNET_EXTRACTION_SYSTEM_PROMPT);
+      expect(getExtractMaxTokens('us.anthropic.claude-sonnet-4-6')).toBe(7000);
+      expect(SONNET_EXTRACTION_SYSTEM_PROMPT).toContain('Na dúvida, extraia');
+    });
+
+    it('keeps repeated labels on the same page ONLY for Claude and deduplicates for Nova Lite', async () => {
+      const therapistsPayload = {
+        sections: [
+          {
+            id: 's1',
+            title: 'Profissionais',
+            pageStart: 1,
+            fields: [
+              { id: 'f1', label: 'Psicologia', type: 'boolean', target: { page: 1, box: { x: 0.1, y: 0.1, w: 0.2, h: 0.03 } } },
+              { id: 'f2', label: 'N.º de sessões semanais:', type: 'text', target: { page: 1, box: { x: 0.4, y: 0.1, w: 0.1, h: 0.03 } } },
+              { id: 'f3', label: 'Tipo de terapia:', type: 'text', target: { page: 1, box: { x: 0.6, y: 0.1, w: 0.2, h: 0.03 } } },
+              { id: 'f4', label: 'Fonoaudiologia', type: 'boolean', target: { page: 1, box: { x: 0.1, y: 0.2, w: 0.2, h: 0.03 } } },
+              { id: 'f5', label: 'N.º de sessões semanais:', type: 'text', target: { page: 1, box: { x: 0.4, y: 0.2, w: 0.1, h: 0.03 } } },
+              { id: 'f6', label: 'Tipo de terapia:', type: 'text', target: { page: 1, box: { x: 0.6, y: 0.2, w: 0.2, h: 0.03 } } },
+              { id: 'f7', label: 'Terapia Ocupacional', type: 'boolean', target: { page: 1, box: { x: 0.1, y: 0.3, w: 0.2, h: 0.03 } } },
+              { id: 'f8', label: 'N.º de sessões semanais:', type: 'text', target: { page: 1, box: { x: 0.4, y: 0.3, w: 0.1, h: 0.03 } } },
+              { id: 'f9', label: 'Tipo de terapia:', type: 'text', target: { page: 1, box: { x: 0.6, y: 0.3, w: 0.2, h: 0.03 } } },
+              { id: 'f10', label: 'Nutricionista', type: 'boolean', target: { page: 1, box: { x: 0.1, y: 0.4, w: 0.2, h: 0.03 } } },
+              { id: 'f11', label: 'N.º de sessões semanais:', type: 'text', target: { page: 1, box: { x: 0.4, y: 0.4, w: 0.1, h: 0.03 } } },
+              { id: 'f12', label: 'Tipo de terapia:', type: 'text', target: { page: 1, box: { x: 0.6, y: 0.4, w: 0.2, h: 0.03 } } },
+            ],
+          },
+        ],
+      };
+
+      const runWithModel = async (extractModel?: string) => {
+        if (extractModel) process.env.BEDROCK_SMART_FORMS_EXTRACT_MODEL_ID = extractModel;
+        else delete process.env.BEDROCK_SMART_FORMS_EXTRACT_MODEL_ID;
+        const { service, repo, bedrockSend } = makeHarness();
+        let current = makeTemplate({ pageCount: 1, pageS3Keys: ['k1'], parsedPagesCount: 0, status: 'parsing' });
+        repo.findTemplateById.mockImplementation(async () => current);
+        repo.claimParsingBatch.mockImplementation(async () => current);
+        repo.finishParsingBatch.mockImplementation(async (_id, input) => {
+          current = makeTemplate({
+            pageCount: 1,
+            pageS3Keys: ['k1'],
+            parsedPagesCount: input.parsedPagesCount,
+            schemaJson: input.schemaJson,
+            status: input.status,
+          });
+          return current;
+        });
+        bedrockSend.mockResolvedValueOnce({
+          output: { message: { content: [{ text: JSON.stringify(therapistsPayload) }] } },
+          stopReason: 'end_turn',
+        });
+        const res = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+        return res.getSchemaJson()?.sections[0].fields.map((f) => f.label) ?? [];
+      };
+
+      // Claude preserves all 4 repeated therapist rows (distinct boxes)
+      const claudeLabels = await runWithModel('us.anthropic.claude-sonnet-4-6');
+      expect(claudeLabels.filter((l) => l === 'N.º de sessões semanais:')).toHaveLength(4);
+      expect(claudeLabels.filter((l) => l === 'Tipo de terapia:')).toHaveLength(4);
+
+      // Nova Lite (default) keeps original deduplication behavior
+      const liteLabels = await runWithModel(undefined);
+      expect(liteLabels.filter((l) => l === 'N.º de sessões semanais:')).toHaveLength(1);
+      expect(liteLabels.filter((l) => l === 'Tipo de terapia:')).toHaveLength(1);
+    });
+
+    it('collapses a 30x loop response (same label and same box repeated 30 times) to a single field on both Claude and Nova Lite', async () => {
+      const loopFields = Array.from({ length: 30 }, (_, idx) => ({
+        id: `loop_${idx + 1}`,
+        label: 'Observação clínica',
+        originalLabel: 'OBSERVAÇÃO CLÍNICA:',
+        type: 'text',
+        target: { page: 1, box: { x: 0.12, y: 0.45, w: 0.7, h: 0.04 } },
+      }));
+      const loopPayload = {
+        sections: [{ id: 's_loop', title: 'Notas', pageStart: 1, fields: loopFields }],
+      };
+
+      for (const model of ['us.anthropic.claude-sonnet-4-6', undefined]) {
+        if (model) process.env.BEDROCK_SMART_FORMS_EXTRACT_MODEL_ID = model;
+        else delete process.env.BEDROCK_SMART_FORMS_EXTRACT_MODEL_ID;
+        const { service, repo, bedrockSend } = makeHarness();
+        let current = makeTemplate({ pageCount: 1, pageS3Keys: ['k1'], parsedPagesCount: 0, status: 'parsing' });
+        repo.findTemplateById.mockImplementation(async () => current);
+        repo.claimParsingBatch.mockImplementation(async () => current);
+        repo.finishParsingBatch.mockImplementation(async (_id, input) => {
+          current = makeTemplate({
+            pageCount: 1,
+            pageS3Keys: ['k1'],
+            parsedPagesCount: input.parsedPagesCount,
+            schemaJson: input.schemaJson,
+            status: input.status,
+          });
+          return current;
+        });
+        bedrockSend.mockResolvedValueOnce({
+          output: { message: { content: [{ text: JSON.stringify(loopPayload) }] } },
+          stopReason: 'end_turn',
+        });
+
+        const res = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+        expect(res.getSchemaJson()?.sections[0].fields).toHaveLength(1);
+      }
+      delete process.env.BEDROCK_SMART_FORMS_EXTRACT_MODEL_ID;
+    });
+
+    it('counts retryFailedPages against the daily cap and halts safely back to ready if the cap runs out mid-retry without losing pages or answers', async () => {
+      process.env.SMART_FORMS_DAILY_PAGE_LIMIT = '5';
+      const { service, repo, bedrockSend } = makeHarness();
+      let persistedDailyPages = 4; // Only 1 page left in today's cap!
+      repo.getDailyPagesRead.mockImplementation(async () => persistedDailyPages);
+      repo.incrementDailyPagesRead.mockImplementation(async (_u, _d, pages) => {
+        persistedDailyPages += pages;
+        return persistedDailyPages;
+      });
+
+      const existingPage1Field = {
+        id: 'fld_p1_name',
+        label: 'Nome da criança',
+        originalLabel: 'Nome da criança:',
+        type: 'text' as const,
+        target: { page: 1, box: { x: 0.1, y: 0.1, w: 0.6, h: 0.04 } },
+      };
+
+      let current = makeTemplate({
+        pageCount: 4,
+        pageS3Keys: ['p1', 'p2', 'p3', 'p4'],
+        parsedPagesCount: 4,
+        status: 'ready',
+        schemaJson: {
+          sections: [{ id: 'sec_p1', title: 'Identificação', pageStart: 1, fields: [existingPage1Field] }],
+          failedPages: [
+            { page: 2, reason: 'parse_error' },
+            { page: 4, reason: 'truncated' },
+          ],
+        },
+      });
+      repo.findTemplateById.mockImplementation(async () => current);
+      repo.updateTemplate.mockImplementation(async (_id, _u, input) => {
+        current = makeTemplate({
+          pageCount: 4,
+          pageS3Keys: ['p1', 'p2', 'p3', 'p4'],
+          parsedPagesCount: input.parsedPagesCount ?? current.getParsedPagesCount(),
+          schemaJson: input.schemaJson !== undefined ? input.schemaJson : current.getSchemaJson(),
+          status: input.status ?? current.getStatus(),
+          errorMessage: input.errorMessage !== undefined ? input.errorMessage : current.getErrorMessage(),
+        });
+        return current;
+      });
+      repo.claimParsingBatch.mockImplementation(async () => current);
+      repo.finishParsingBatch.mockImplementation(async (_id, input) => {
+        current = makeTemplate({
+          pageCount: 4,
+          pageS3Keys: ['p1', 'p2', 'p3', 'p4'],
+          parsedPagesCount: input.parsedPagesCount,
+          schemaJson: input.schemaJson,
+          status: input.status,
+          errorMessage: input.errorMessage,
+        });
+        return current;
+      });
+
+      // Queue retry of failed pages [2, 4] (1 page left in cap -> allowed to start)
+      const queued = await service.retryFailedPages(TEMPLATE_ID, USER_ID);
+      expect(queued.getStatus()).toBe('parsing');
+      expect(queued.getSchemaJson()?.retryPages).toEqual([2, 4]);
+
+      // 1st poll: page 2 succeeds, increments daily usage to 5/5, preserves page 1 and adds page 2
+      bedrockSend.mockResolvedValueOnce({
+        output: {
+          message: {
+            content: [
+              {
+                text: JSON.stringify({
+                  sections: [
+                    {
+                      id: 'sec_p2',
+                      title: 'Gestação',
+                      pageStart: 2,
+                      fields: [
+                        {
+                          id: 'fld_p2_gest',
+                          label: 'Tempo de gestação',
+                          originalLabel: 'Tempo de gestação:',
+                          type: 'text',
+                          target: { page: 2, box: { x: 0.1, y: 0.2, w: 0.5, h: 0.04 } },
+                        },
+                      ],
+                    },
+                  ],
+                }),
+              },
+            ],
+          },
+        },
+        stopReason: 'end_turn',
+      });
+      const afterPage2 = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+      expect(persistedDailyPages).toBe(5);
+      expect(afterPage2.getStatus()).toBe('parsing');
+      expect(afterPage2.getSchemaJson()?.failedPages).toEqual([{ page: 4, reason: 'truncated' }]);
+      expect(afterPage2.getSchemaJson()?.retryPages).toEqual([4]);
+
+      // 2nd poll: page 4 hits the 5/5 daily cap mid-retry!
+      await expect(service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID)).rejects.toThrow(TooManyRequestsError);
+
+      // CRITICAL INVARIANTS:
+      // 1) Never turned into 'failed' (returned cleanly to 'ready')
+      expect(repo.failTemplateParsing).not.toHaveBeenCalled();
+      expect(current.getStatus()).toBe('ready');
+      // 2) Both existing page 1 fields AND newly recovered page 2 fields are preserved
+      const allFieldIds = current.getSchemaJson()?.sections.flatMap((s) => s.fields.map((f) => f.id)) ?? [];
+      expect(allFieldIds).toEqual(['fld_p1_name', 'fld_p2_gest']);
+      // 3) Un-retried page 4 remains in failedPages (and retryPages is cleared)
+      expect(current.getSchemaJson()?.failedPages).toEqual([{ page: 4, reason: 'truncated' }]);
+      expect(current.getSchemaJson()?.retryPages).toBeUndefined();
+
+      // Calling retryFailedPages again when cap is already 5/5 throws 429 and leaves template 'ready'
+      await expect(service.retryFailedPages(TEMPLATE_ID, USER_ID)).rejects.toThrow(TooManyRequestsError);
+      expect(current.getStatus()).toBe('ready');
+
+      delete process.env.SMART_FORMS_DAILY_PAGE_LIMIT;
+    });
+
+    it('enforces the persistent daily page cap across 5 re-reads and after deleting + re-uploading', async () => {
+      process.env.SMART_FORMS_DAILY_PAGE_LIMIT = '10';
+      const { service, repo, bedrockSend } = makeHarness();
+      expect(service.getDailyPageLimit()).toBe(10);
+
+      // Stateful persistent counter (never cleared by deleteTemplate or startParsing)
+      let dailyPages = 0;
+      repo.getDailyPagesRead.mockImplementation(async () => dailyPages);
+      repo.incrementDailyPagesRead.mockImplementation(async (_uid, _day, n) => {
+        dailyPages += n;
+        return dailyPages;
+      });
+
+      let current = makeTemplate({ pageCount: 3, pageS3Keys: ['k1', 'k2', 'k3'], parsedPagesCount: 0, status: 'uploading' });
+      repo.findTemplateById.mockImplementation(async () => current);
+      repo.updateTemplate.mockImplementation(async (_id, _uid, patch) => {
+        current = makeTemplate({
+          pageCount: 3,
+          pageS3Keys: ['k1', 'k2', 'k3'],
+          parsedPagesCount: patch.parsedPagesCount ?? current.getParsedPagesCount(),
+          schemaJson: patch.schemaJson ?? current.getSchemaJson(),
+          status: patch.status ?? current.getStatus(),
+        });
+        return current;
+      });
+      repo.claimParsingBatch.mockImplementation(async () => current);
+      repo.finishParsingBatch.mockImplementation(async (_id, input) => {
+        current = makeTemplate({
+          pageCount: 3,
+          pageS3Keys: ['k1', 'k2', 'k3'],
+          parsedPagesCount: input.parsedPagesCount,
+          schemaJson: input.schemaJson,
+          status: input.status,
+        });
+        return current;
+      });
+      repo.deleteTemplate.mockResolvedValue(true);
+
+      bedrockSend.mockResolvedValue({
+        output: {
+          message: {
+            content: [{ text: JSON.stringify({ sections: [{ id: 's', title: 'S', fields: [{ id: 'f1', label: 'Nome', type: 'text' }] }] }) }],
+          },
+        },
+        stopReason: 'end_turn',
+      });
+
+      // Re-read 5 times: 3 + 3 + 3 = 9 pages succeed; 4th and 5th re-reads hit the 10-page cap.
+      for (let run = 1; run <= 3; run += 1) {
+        await service.startParsing(TEMPLATE_ID, USER_ID);
+        await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+        await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+        await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+      }
+      expect(dailyPages).toBe(9);
+      await expect(service.startParsing(TEMPLATE_ID, USER_ID)).rejects.toThrow(TooManyRequestsError);
+      await expect(service.startParsing(TEMPLATE_ID, USER_ID)).rejects.toThrow(
+        /limite diário de 10 páginas \(9 já lidas hoje\)/i,
+      );
+
+      // Deleting the template MUST NOT reset the daily counter when re-uploading.
+      await service.deleteTemplate(TEMPLATE_ID, USER_ID);
+      expect(dailyPages).toBe(9);
+      await expect(
+        service.requestTemplateUpload(
+          { title: 'Novo', sourceFilename: 'n.pdf', sourceMime: 'application/pdf', pageCount: 2, sizeBytes: 1024 },
+          USER_ID,
+        ),
+      ).rejects.toThrow(TooManyRequestsError);
+
+      delete process.env.SMART_FORMS_DAILY_PAGE_LIMIT;
+      expect(service.getDailyPageLimit()).toBe(DEFAULT_DAILY_PAGE_LIMIT);
+    });
+
+    it('strips usageSummary from SmartFormTemplate.toJSON API responses while keeping it internally', () => {
+      const tpl = makeTemplate({
+        status: 'ready',
+        schemaJson: {
+          sections: [],
+          usageSummary: {
+            extractModelId: 'us.anthropic.claude-sonnet-4-6',
+            compileModelId: 'us.amazon.nova-lite-v1:0',
+            extractCalls: 2,
+            compileCalls: 1,
+            extractTokens: { inputTokens: 1000, outputTokens: 500, cacheReadInputTokens: 0, cacheWriteInputTokens: 0 },
+            compileTokens: { inputTokens: 200, outputTokens: 100, cacheReadInputTokens: 0, cacheWriteInputTokens: 0 },
+            estimatedCostUsd: 0.012,
+            pageLatenciesMs: [4000, 5000],
+            truncatedCalls: 0,
+          },
+        },
+      });
+      expect(tpl.getSchemaJson()?.usageSummary?.estimatedCostUsd).toBe(0.012);
+      const serialized = tpl.toJSON();
+      expect(serialized.schemaJson).toBeDefined();
+      expect('usageSummary' in (serialized.schemaJson ?? {})).toBe(false);
+    });
+
+    it('estimates Bedrock cost accurately per model and accumulates stage usage', () => {
+      const sonnetCost = estimateBedrockCostUsd('us.anthropic.claude-sonnet-4-6', {
+        inputTokens: 10_000,
+        outputTokens: 2_000,
+        cacheReadInputTokens: 0,
+        cacheWriteInputTokens: 0,
+      });
+      expect(sonnetCost).toBeCloseTo(0.06, 5); // $0.03 + $0.03
+
+      const novaCost = estimateBedrockCostUsd('us.amazon.nova-lite-v1:0', {
+        inputTokens: 10_000,
+        outputTokens: 2_000,
+        cacheReadInputTokens: 0,
+        cacheWriteInputTokens: 0,
+      });
+      expect(novaCost).toBeCloseTo(0.00108, 5);
+
+      const u1 = accumulateUsage(
+        undefined,
+        'extract',
+        'us.anthropic.claude-sonnet-4-6',
+        { inputTokens: 1000, outputTokens: 500, cacheReadInputTokens: 0, cacheWriteInputTokens: 0 },
+        4200,
+        false,
+      );
+      expect(u1.extractCalls).toBe(1);
+      expect(u1.pageLatenciesMs).toEqual([4200]);
+      expect(u1.estimatedCostUsd).toBeGreaterThan(0.01);
+    });
+
+    it('sanitizes dependsOn cleanly and keeps anti-hallucination rules in Sonnet prompt', () => {
+      expect(SONNET_EXTRACTION_SYSTEM_PROMPT).toContain('"sections": []');
+      expect(SONNET_EXTRACTION_SYSTEM_PROMPT).toContain('NUNCA SEPARE AS ALTERNATIVAS DA MESMA PERGUNTA');
+
+      const batch = sanitizeExtractedBatch(
+        {
+          sections: [
+            {
+              id: 's1',
+              title: 'Saúde',
+              pageStart: 2,
+              fields: [
+                { id: 'fld_1', label: 'Toma medicação?', type: 'boolean', options: null },
+                {
+                  id: 'fld_2',
+                  label: 'Qual medicação?',
+                  type: 'text',
+                  options: null,
+                  dependsOn: { fieldId: 'fld_1', equals: true },
+                },
+                {
+                  id: 'fld_3',
+                  label: 'Praxia Verbal',
+                  type: 'scale',
+                  options: [
+                    { value: '1', label: 'Preservada', box: null },
+                    { value: '2', label: 'Prejudicada', box: null },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        1,
+      );
+      expect(batch?.sections[0].fields).toHaveLength(3);
+      expect(batch?.sections[0].fields[0].options).toBeUndefined();
+      expect(batch?.sections[0].fields[1].dependsOn).toEqual({ fieldId: 'fld_1', equals: true });
+      expect(batch?.sections[0].fields[2].options).toEqual([
+        { value: '1', label: 'Preservada' },
+        { value: '2', label: 'Prejudicada' },
+      ]);
     });
   });
 });
