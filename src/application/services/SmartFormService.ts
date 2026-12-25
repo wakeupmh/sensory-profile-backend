@@ -876,13 +876,35 @@ export class SmartFormService extends BaseDomainService<
         if (limitErr instanceof TooManyRequestsError) {
           const hasPriorFields = existingSchema.sections.some((sec) => sec.fields.length > 0);
           if (isRetryMode || hasPriorFields) {
-            const { extractProgress: _clearedProg, retryPages: _clearedRetry, ...preservedSchema } = existingSchema;
+            const { extractProgress: _clearedProg, retryPages: _clearedRetry, ...basePreserved } = existingSchema;
             void _clearedProg;
             void _clearedRetry;
+
+            let nextFailedPages = basePreserved.failedPages;
+            if (!isRetryMode) {
+              for (let pageNum = startPageIdx + 1; pageNum <= claimed.getPageCount(); pageNum += 1) {
+                if (!nextFailedPages?.some((f) => f.page === pageNum)) {
+                  nextFailedPages = appendFailedPage(nextFailedPages, pageNum, 'parse_error');
+                }
+              }
+            } else {
+              for (const pageNum of retryQueue) {
+                if (!nextFailedPages?.some((f) => f.page === pageNum)) {
+                  nextFailedPages = appendFailedPage(nextFailedPages, pageNum, 'parse_error');
+                }
+              }
+            }
+
+            const preservedSchema: SmartFormSchema = {
+              ...basePreserved,
+              ...(nextFailedPages?.length ? { failedPages: nextFailedPages } : {}),
+            };
+
+            const shouldCompile = hasPriorFields;
             await this.smartFormRepo.finishParsingBatch(templateId, {
-              parsedPagesCount: claimed.getParsedPagesCount(),
-              schemaJson: preservedSchema,
-              status: 'ready',
+              parsedPagesCount: claimed.getPageCount(),
+              schemaJson: shouldCompile ? startCompile(preservedSchema) : preservedSchema,
+              status: shouldCompile ? 'parsing' : 'ready',
               errorMessage: limitErr.message,
               claimedAt: claimed.getParsingStartedAt(),
             });

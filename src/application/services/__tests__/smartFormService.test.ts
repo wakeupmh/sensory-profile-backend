@@ -1406,9 +1406,11 @@ describe('SmartFormService', () => {
       await expect(service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID)).rejects.toThrow(TooManyRequestsError);
 
       // CRITICAL INVARIANTS:
-      // 1) Never turned into 'failed' (returned cleanly to 'ready')
+      // 1) Never turned into 'failed'; queues compilation of already-read fields (p1 + p2)
       expect(repo.failTemplateParsing).not.toHaveBeenCalled();
-      expect(current.getStatus()).toBe('ready');
+      expect(current.getStatus()).toBe('parsing');
+      expect(current.getSchemaJson()?.compile?.status).toBe('pending');
+      expect(current.getParsedPagesCount()).toBe(4);
       // 2) Both existing page 1 fields AND newly recovered page 2 fields are preserved
       const allFieldIds = current.getSchemaJson()?.sections.flatMap((s) => s.fields.map((f) => f.id)) ?? [];
       expect(allFieldIds).toEqual(['fld_p1_name', 'fld_p2_gest']);
@@ -1416,11 +1418,282 @@ describe('SmartFormService', () => {
       expect(current.getSchemaJson()?.failedPages).toEqual([{ page: 4, reason: 'truncated' }]);
       expect(current.getSchemaJson()?.retryPages).toBeUndefined();
 
+      // 3rd poll (still Day 1 with 5/5 cap full): compiles already-read fields without touching page cap!
+      bedrockSend.mockResolvedValueOnce({
+        output: {
+          message: {
+            content: [
+              {
+                text: JSON.stringify({
+                  fields: [
+                    { id: 'c0', plainQuestion: 'Qual o nome completo de {crianca}?', audience: 'caregiver' },
+                    { id: 'c1', plainQuestion: 'Quantas semanas durou a gravidez?', audience: 'caregiver' },
+                  ],
+                }),
+              },
+            ],
+          },
+        },
+        stopReason: 'end_turn',
+      });
+      const compiledAfterCap = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+      expect(compiledAfterCap.getStatus()).toBe('ready');
+      expect(compiledAfterCap.getSchemaJson()?.compile?.status).toBe('done');
+      expect(compiledAfterCap.getSchemaJson()?.sections[1].fields[0].plainQuestion).toBe(
+        'Quantas semanas durou a gravidez?',
+      );
+      expect(compiledAfterCap.getSchemaJson()?.failedPages).toEqual([{ page: 4, reason: 'truncated' }]);
+      expect(persistedDailyPages).toBe(5);
+
       // Calling retryFailedPages again when cap is already 5/5 throws 429 and leaves template 'ready'
       await expect(service.retryFailedPages(TEMPLATE_ID, USER_ID)).rejects.toThrow(TooManyRequestsError);
       expect(current.getStatus()).toBe('ready');
 
       delete process.env.SMART_FORMS_DAILY_PAGE_LIMIT;
+    });
+
+    it('marks all unread pages as failedPages on mid-initial-parse cap, compiles already-read pages, and finishes all 4 pages without duplicates after day rollover', async () => {
+      jest.useFakeTimers();
+      try {
+        jest.setSystemTime(new Date('2026-12-25T15:00:00Z')); // Day 1 in São Paulo
+        process.env.SMART_FORMS_DAILY_PAGE_LIMIT = '4';
+        const { service, repo, bedrockSend } = makeHarness();
+
+        // Track daily page usage strictly per usage_day (just like smart_form_daily_page_usage)
+        const usageByDay = new Map<string, number>();
+        repo.getDailyPagesRead.mockImplementation(async (_u, day) => usageByDay.get(day) ?? 0);
+        repo.incrementDailyPagesRead.mockImplementation(async (_u, day, pages) => {
+          const next = (usageByDay.get(day) ?? 0) + pages;
+          usageByDay.set(day, next);
+          return next;
+        });
+
+        let current = makeTemplate({
+          pageCount: 4,
+          pageS3Keys: ['p1', 'p2', 'p3', 'p4'],
+          parsedPagesCount: 0,
+          status: 'parsing',
+          schemaJson: { sections: [] },
+        });
+        repo.findTemplateById.mockImplementation(async () => current);
+        repo.updateTemplate.mockImplementation(async (_id, _u, input) => {
+          current = makeTemplate({
+            pageCount: 4,
+            pageS3Keys: ['p1', 'p2', 'p3', 'p4'],
+            parsedPagesCount: input.parsedPagesCount ?? current.getParsedPagesCount(),
+            schemaJson: input.schemaJson !== undefined ? input.schemaJson : current.getSchemaJson(),
+            status: input.status ?? current.getStatus(),
+            errorMessage: input.errorMessage !== undefined ? input.errorMessage : current.getErrorMessage(),
+          });
+          return current;
+        });
+        repo.claimParsingBatch.mockImplementation(async () => current);
+        repo.finishParsingBatch.mockImplementation(async (_id, input) => {
+          current = makeTemplate({
+            pageCount: 4,
+            pageS3Keys: ['p1', 'p2', 'p3', 'p4'],
+            parsedPagesCount: input.parsedPagesCount,
+            schemaJson: input.schemaJson,
+            status: input.status,
+            errorMessage: input.errorMessage,
+          });
+          return current;
+        });
+
+        const pageReply = (page: number, title: string, fieldId: string, label: string, truncated = false) => ({
+          output: {
+            message: {
+              content: [
+                {
+                  text: JSON.stringify({
+                    sections: [
+                      {
+                        id: `sec_p${page}`,
+                        title,
+                        pageStart: page,
+                        fields: [
+                          {
+                            id: fieldId,
+                            label,
+                            originalLabel: label,
+                            type: 'text',
+                            target: { page, box: { x: 0.1, y: 0.2, w: 0.6, h: 0.04 } },
+                          },
+                        ],
+                      },
+                    ],
+                  }),
+                },
+              ],
+            },
+          },
+          stopReason: truncated ? 'max_tokens' : 'end_turn',
+        });
+
+        // Day 1: Page 1 is extracted (and suppose another template had already used 2 pages on Day 1)
+        usageByDay.set('2026-12-25', 2);
+        // Simulate page 1 already had a prior 'truncated' warning after continuations or reads cleanly,
+        // and page 2 succeeds, exhausting the 4-page Day 1 cap (2 + 1 + 1 = 4/4).
+        // Also seed a prior failedPage on page 1 (truncated) to prove existing failedPages are preserved.
+        bedrockSend.mockResolvedValueOnce(pageReply(1, 'Identificação', 'fld_p1', 'Nome do paciente'));
+        await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+        // Mark page 1 as truncated (e.g. partial page) before page 2 completes to ensure existing failedPages are kept
+        current = makeTemplate({
+          pageCount: 4,
+          pageS3Keys: ['p1', 'p2', 'p3', 'p4'],
+          parsedPagesCount: 1,
+          status: 'parsing',
+          schemaJson: {
+            ...current.getSchemaJson()!,
+            failedPages: [{ page: 1, reason: 'truncated' }],
+          },
+        });
+
+        bedrockSend.mockResolvedValueOnce(pageReply(2, 'Histórico', 'fld_p2', 'Motivo da consulta'));
+        await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+        expect(usageByDay.get('2026-12-25')).toBe(4);
+        expect(current.getParsedPagesCount()).toBe(2);
+
+        // Poll 3 on Day 1: tries page 3 -> hits 4/4 daily cap mid-first-parse!
+        await expect(service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID)).rejects.toThrow(TooManyRequestsError);
+        expect(repo.failTemplateParsing).not.toHaveBeenCalled();
+        // Existing failedPage (1: truncated) preserved AND unread pages (3, 4) added!
+        expect(current.getSchemaJson()?.failedPages).toEqual([
+          { page: 1, reason: 'truncated' },
+          { page: 3, reason: 'parse_error' },
+          { page: 4, reason: 'parse_error' },
+        ]);
+        expect(current.getParsedPagesCount()).toBe(4);
+        expect(current.getStatus()).toBe('parsing');
+        expect(current.getSchemaJson()?.compile?.status).toBe('pending');
+
+        // Poll 4 on Day 1 (cap STILL 4/4): compiles already-read pages 1 & 2 and settles in 'ready'
+        bedrockSend.mockResolvedValueOnce({
+          output: {
+            message: {
+              content: [
+                {
+                  text: JSON.stringify({
+                    fields: [
+                      { id: 'c0', plainQuestion: 'Qual o nome de {crianca}?', audience: 'caregiver' },
+                      { id: 'c1', plainQuestion: 'Por que procurou atendimento?', audience: 'caregiver' },
+                    ],
+                  }),
+                },
+              ],
+            },
+          },
+          stopReason: 'end_turn',
+        });
+        const readyDay1 = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+        expect(readyDay1.getStatus()).toBe('ready');
+        expect(readyDay1.getSchemaJson()?.compile?.status).toBe('done');
+        expect(readyDay1.getSchemaJson()?.sections.map((s) => s.fields[0].plainQuestion)).toEqual([
+          'Qual o nome de {crianca}?',
+          'Por que procurou atendimento?',
+        ]);
+        expect(readyDay1.getSchemaJson()?.failedPages).toEqual([
+          { page: 1, reason: 'truncated' },
+          { page: 3, reason: 'parse_error' },
+          { page: 4, reason: 'parse_error' },
+        ]);
+
+        // Day rolls over to 2026-12-26 -> daily cap resets cleanly for the new day!
+        jest.setSystemTime(new Date('2026-12-26T15:00:00Z'));
+
+        const queuedDay2 = await service.retryFailedPages(TEMPLATE_ID, USER_ID);
+        expect(queuedDay2.getStatus()).toBe('parsing');
+        expect(queuedDay2.getSchemaJson()?.retryPages).toEqual([1, 3, 4]);
+
+        // Retry page 1: returns existing 'Nome do paciente' PLUS newly recovered 'Data de nascimento'
+        bedrockSend.mockResolvedValueOnce({
+          output: {
+            message: {
+              content: [
+                {
+                  text: JSON.stringify({
+                    sections: [
+                      {
+                        id: 'sec_p1_retry',
+                        title: 'Identificação',
+                        pageStart: 1,
+                        fields: [
+                          {
+                            id: 'fld_p1_dup',
+                            label: 'Nome do paciente',
+                            originalLabel: 'Nome do paciente',
+                            type: 'text',
+                            target: { page: 1, box: { x: 0.1, y: 0.2, w: 0.6, h: 0.04 } },
+                          },
+                          {
+                            id: 'fld_p1_dob',
+                            label: 'Data de nascimento',
+                            originalLabel: 'Data de nascimento',
+                            type: 'date',
+                            target: { page: 1, box: { x: 0.1, y: 0.3, w: 0.4, h: 0.04 } },
+                          },
+                        ],
+                      },
+                    ],
+                  }),
+                },
+              ],
+            },
+          },
+          stopReason: 'end_turn',
+        });
+        await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+
+        // Retry page 3
+        bedrockSend.mockResolvedValueOnce(pageReply(3, 'Desenvolvimento', 'fld_p3', 'Com que idade andou?'));
+        await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+
+        // Retry page 4
+        bedrockSend.mockResolvedValueOnce(pageReply(4, 'Assinatura', 'fld_p4', 'Assinatura do responsável'));
+        await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+
+        expect(usageByDay.get('2026-12-26')).toBe(3);
+        expect(current.getStatus()).toBe('parsing');
+        expect(current.getSchemaJson()?.compile?.status).toBe('pending');
+        expect(current.getSchemaJson()?.failedPages).toBeUndefined();
+
+        // Final compile poll on Day 2
+        bedrockSend.mockResolvedValueOnce({
+          output: {
+            message: {
+              content: [
+                {
+                  text: JSON.stringify({
+                    fields: [
+                      { id: 'c0', plainQuestion: 'Qual o nome de {crianca}?', audience: 'caregiver' },
+                      { id: 'c1', plainQuestion: 'Quando {crianca} nasceu?', audience: 'caregiver' },
+                      { id: 'c2', plainQuestion: 'Por que procurou atendimento?', audience: 'caregiver' },
+                      { id: 'c3', plainQuestion: 'Com quantos meses {crianca} começou a andar?', audience: 'caregiver' },
+                      { id: 'c4', plainQuestion: null, audience: 'caregiver' },
+                    ],
+                  }),
+                },
+              ],
+            },
+          },
+          stopReason: 'end_turn',
+        });
+        const finalTpl = await service.getTemplateWithAdvance(TEMPLATE_ID, USER_ID);
+        expect(finalTpl.getStatus()).toBe('ready');
+        expect(finalTpl.getSchemaJson()?.failedPages).toBeUndefined();
+        expect(finalTpl.getSchemaJson()?.compile?.status).toBe('done');
+
+        // All 4 pages present in order, ZERO duplicates, original fld_p1 ID preserved!
+        const sections = finalTpl.getSchemaJson()?.sections ?? [];
+        expect(sections.map((s) => s.pageStart)).toEqual([1, 2, 3, 4]);
+        const fieldIds = sections.flatMap((s) => s.fields.map((f) => f.id));
+        const labels = sections.flatMap((s) => s.fields.map((f) => f.label));
+        expect(fieldIds).toEqual(['fld_p1', 'fld_p1_dob', 'fld_p2', 'fld_p3', 'fld_p4']);
+        expect(labels.filter((l) => l === 'Nome do paciente')).toHaveLength(1);
+      } finally {
+        jest.useRealTimers();
+        delete process.env.SMART_FORMS_DAILY_PAGE_LIMIT;
+      }
     });
 
     it('enforces the persistent daily page cap across 5 re-reads and after deleting + re-uploading', async () => {
