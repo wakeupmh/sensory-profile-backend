@@ -63,12 +63,16 @@ test('a re-parse makes the stale batch write nothing', async () => {
 });
 
 test('a batch whose claim was taken over writes nothing', async () => {
-  const first = await repo.claimParsingBatch(templateId, owner);
-  // Simulate the claim timing out and another poll taking it.
-  await pool.query(
-    `UPDATE smart_form_templates SET parsing_started_at = NOW() - INTERVAL '10 minutes' WHERE id = $1`,
+  await repo.claimParsingBatch(templateId, owner);
+  // Simulate a claim made 10 minutes ago that timed out before another poll
+  // took it. Claims are told apart by their time, so the first one must carry
+  // the old time: two real claims here can land on the same millisecond.
+  const { rows } = await pool.query<{ parsing_started_at: Date }>(
+    `UPDATE smart_form_templates SET parsing_started_at = NOW() - INTERVAL '10 minutes' WHERE id = $1
+     RETURNING parsing_started_at`,
     [templateId],
   );
+  const firstClaimedAt = rows[0].parsing_started_at;
   const second = await repo.claimParsingBatch(templateId, owner);
   expect(second).not.toBeNull();
 
@@ -76,7 +80,7 @@ test('a batch whose claim was taken over writes nothing', async () => {
     parsedPagesCount: 3,
     schemaJson: schemaWith('Antigo'),
     status: 'ready',
-    claimedAt: first!.getParsingStartedAt(),
+    claimedAt: firstClaimedAt,
   });
   expect(late).toBeNull();
 
