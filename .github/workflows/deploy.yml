@@ -43,8 +43,18 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      # Keeps a copy of the Lambda adapter in our ECR, so only the first deploy of
+      # each adapter version depends on the rate-limited public.ecr.aws.
+      - name: Mirror the Lambda adapter
+        id: adapter
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'sensory-profile-backend' }}
+        run: bash infra/mirror-lambda-adapter.sh >> "$GITHUB_OUTPUT"
+
       - name: Build and push linux/amd64 image to ECR
         env:
+          LAMBDA_ADAPTER_IMAGE: ${{ steps.adapter.outputs.image }}
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'sensory-profile-backend' }}
           IMAGE_TAG: ${{ github.event.workflow_run.head_sha || github.sha }}
@@ -52,6 +62,7 @@ jobs:
           docker buildx build \
             --platform linux/amd64 \
             --provenance=false \
+            --build-arg LAMBDA_ADAPTER_IMAGE="${LAMBDA_ADAPTER_IMAGE}" \
             --cache-from type=gha \
             --cache-to type=gha,mode=max \
             --push \

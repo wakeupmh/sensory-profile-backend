@@ -13,8 +13,23 @@ resource "aws_ecr_lifecycle_policy" "backend" {
 
   policy = jsonencode({
     rules = [
+      # Images matched here are never expired by the rule below, so the Lambda
+      # adapter copy survives however many backend images are pushed after it.
       {
         rulePriority = 1
+        description  = "Keep the last 2 Lambda adapter copies"
+        selection = {
+          tagStatus     = "tagged"
+          tagPrefixList = ["lambda-adapter-"]
+          countType     = "imageCountMoreThan"
+          countNumber   = 2
+        }
+        action = {
+          type = "expire"
+        }
+      },
+      {
+        rulePriority = 2
         description  = "Keep only the last 10 backend images"
         selection = {
           tagStatus   = "any"
