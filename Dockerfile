@@ -1,3 +1,8 @@
+# The deploy workflow overrides this with a copy in our own ECR: anonymous pulls
+# from public.ecr.aws are rate limited per IP, and CI runners share theirs.
+ARG LAMBDA_ADAPTER_IMAGE=public.ecr.aws/awsguru/aws-lambda-adapter:0.9.1
+FROM ${LAMBDA_ADAPTER_IMAGE} AS lambda-adapter
+
 # Build stage: dev dependencies are needed only to compile TypeScript.
 FROM node:22-alpine AS build
 WORKDIR /app
@@ -10,7 +15,7 @@ RUN npm run build
 # Runtime stage: production dependencies, compiled output and the SQL
 # migrations, run as the unprivileged node user.
 FROM node:22-alpine
-COPY --from=public.ecr.aws/awsguru/aws-lambda-adapter:0.9.1 /lambda-adapter /opt/extensions/lambda-adapter
+COPY --from=lambda-adapter /lambda-adapter /opt/extensions/lambda-adapter
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000
