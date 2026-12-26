@@ -51,7 +51,12 @@ describe('converseText', () => {
       temperature: 0.2,
     });
 
-    expect(result).toEqual({ text: 'ok', truncated: false });
+    expect(result).toMatchObject({
+      text: 'ok',
+      truncated: false,
+      usage: { inputTokens: 1200, outputTokens: 80, cacheReadInputTokens: 1100, cacheWriteInputTokens: 0 },
+    });
+    expect(typeof result.latencyMs).toBe('number');
     const input = send.mock.calls[0][0].input;
     expect(input.modelId).toBe(NOVA);
     expect(input.system).toEqual([{ text: 'SYS' }, { cachePoint: { type: 'default' } }]);
@@ -86,7 +91,7 @@ describe('converseText', () => {
 
     await expect(
       converseText({ client, modelId, label: 't', system: 'S', content: 'Q', maxTokens: 10 }),
-    ).resolves.toEqual({ text: 'ok', truncated: false });
+    ).resolves.toMatchObject({ text: 'ok', truncated: false });
     expect(send).toHaveBeenCalledTimes(2);
     expect(send.mock.calls[1][0].input.system).toEqual([{ text: 'S' }]);
 

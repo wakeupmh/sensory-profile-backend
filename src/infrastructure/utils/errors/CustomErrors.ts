@@ -131,6 +131,16 @@ export class ConflictError extends BaseError {
   }
 }
 
+// 429 Too Many Requests Errors
+export class TooManyRequestsError extends BaseError {
+  readonly statusCode = 429;
+  readonly isOperational = true;
+
+  constructor(message: string = 'Limite de uso atingido. Tente novamente mais tarde.', cause?: Error) {
+    super(message, cause);
+  }
+}
+
 // 500 Internal Server Errors
 export class InternalServerError extends BaseError {
   readonly statusCode = 500;

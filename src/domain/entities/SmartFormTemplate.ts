@@ -54,6 +54,17 @@ export interface SmartFormFieldTarget {
   box: NormalizedBox;
 }
 
+export interface SmartFormFieldCondition {
+  /** Field id on the form whose answer controls whether this follow-up applies. */
+  fieldId: string;
+  /** Single trigger value (e.g. "Sim" or true). */
+  equals?: string | boolean;
+  /** Multiple trigger values (any match). */
+  in?: string[];
+  /** Negated trigger value. */
+  notEquals?: string | boolean;
+}
+
 export interface SmartFormField {
   id: string;
   label: string;
@@ -65,6 +76,8 @@ export interface SmartFormField {
   velaPrefillKey?: VelaPrefillKey | null;
   acroformFieldName?: string | null;
   target?: SmartFormFieldTarget | null;
+  /** Optional skip/branch rule extracted from paper (UI never hides on doubt). */
+  dependsOn?: SmartFormFieldCondition | null;
   // ── Form compiler output (optional; absent on templates parsed before it) ──
   /** Short plain-language question (low-literacy friendly). May contain the {crianca} token. */
   plainQuestion?: string | null;
@@ -204,6 +217,25 @@ export interface SmartFormPageFailure {
   reason: 'parse_error' | 'truncated' | 'unreadable';
 }
 
+export interface SmartFormStageTokens {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadInputTokens: number;
+  cacheWriteInputTokens: number;
+}
+
+export interface SmartFormUsageSummary {
+  extractModelId?: string;
+  compileModelId?: string;
+  extractCalls: number;
+  compileCalls: number;
+  extractTokens: SmartFormStageTokens;
+  compileTokens: SmartFormStageTokens;
+  estimatedCostUsd: number;
+  pageLatenciesMs: number[];
+  truncatedCalls: number;
+}
+
 export interface SmartFormSchema {
   formTitle?: string;
   language?: 'pt-BR' | 'en-US';
@@ -221,6 +253,8 @@ export interface SmartFormSchema {
   failedPages?: SmartFormPageFailure[];
   /** 1-based queue of failed pages currently scheduled for targeted re-reading. */
   retryPages?: number[];
+  /** Accumulated Bedrock token/cost/latency metrics for this template. */
+  usageSummary?: SmartFormUsageSummary;
 }
 
 export interface SmartFormTemplateProps {
@@ -248,6 +282,17 @@ export class SmartFormTemplate extends Entity<
 > {
   protected hiddenFields() {
     return ['sourceS3Key', 'pageS3Keys'] as const;
+  }
+
+  /** Never expose internal Bedrock token/cost telemetry (`usageSummary`) over the API. */
+  override toJSON() {
+    const json = super.toJSON();
+    if (json.schemaJson && 'usageSummary' in json.schemaJson) {
+      const { usageSummary: _internal, ...publicSchema } = json.schemaJson;
+      void _internal;
+      return { ...json, schemaJson: publicSchema };
+    }
+    return json;
   }
 
   getId(): string { return this.props.id; }

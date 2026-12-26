@@ -33,6 +33,8 @@ const INTENTIONALLY_EXCLUDED = new Set([
   'ai_response_cache',
   // Contadores operacionais de rate limit com chave SHA-256; sem dado do titular.
   'rate_limit_buckets',
+  // Contador operacional de teto diário de páginas lidas do Smart Forms (controle de custo/anti-abuso); sem dado clínico.
+  'smart_form_daily_page_usage',
 ]);
 
 function extractTablesFromMigrations(): string[] {

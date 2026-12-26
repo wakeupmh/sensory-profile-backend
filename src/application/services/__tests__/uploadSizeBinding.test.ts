@@ -102,6 +102,8 @@ describe('upload services bind the declared size into the presigned PUT', () => 
     const storage = makeStorage();
     const repo = {
       saveTemplate: jest.fn(async (input: Record<string, unknown>) => ({ ...input })),
+      getDailyPagesRead: jest.fn().mockResolvedValue(0),
+      incrementDailyPagesRead: jest.fn().mockResolvedValue(1),
     };
     const service = new SmartFormService(repo as never, storage, {} as never, {} as never);
 

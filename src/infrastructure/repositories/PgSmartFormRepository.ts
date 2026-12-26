@@ -126,6 +126,14 @@ export class PgSmartFormRepository implements SmartFormRepository {
     return this.templateRepo.failTemplateParsing(id, errorMessage, claimedAt);
   }
 
+  getDailyPagesRead(userId: string, usageDay: string): Promise<number> {
+    return this.templateRepo.getDailyPagesRead(userId, usageDay);
+  }
+
+  incrementDailyPagesRead(userId: string, usageDay: string, pages: number): Promise<number> {
+    return this.templateRepo.incrementDailyPagesRead(userId, usageDay, pages);
+  }
+
   deleteTemplate(id: string, userId: string): Promise<boolean> {
     return this.templateRepo.deleteTemplate(id, userId);
   }

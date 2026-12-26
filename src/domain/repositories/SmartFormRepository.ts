@@ -93,6 +93,8 @@ export interface SmartFormRepository {
     },
   ): Promise<SmartFormTemplate | null>;
   failTemplateParsing(id: string, errorMessage: string, claimedAt: Date | null): Promise<SmartFormTemplate | null>;
+  getDailyPagesRead(userId: string, usageDay: string): Promise<number>;
+  incrementDailyPagesRead(userId: string, usageDay: string, pages: number): Promise<number>;
   deleteTemplate(id: string, userId: string): Promise<boolean>;
 
   // Submissions (child-scoped via defineTable + queryUtils)
