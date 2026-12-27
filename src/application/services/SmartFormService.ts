@@ -148,10 +148,20 @@ const normalizedBoxSchema = z.object({
   h: z.number().min(0).max(1),
 });
 
+export const MAX_ORIGINAL_LABEL_LENGTH = 5000;
+export const TRUNCATED_ORIGINAL_LABEL_NOTICE =
+  '… [texto incompleto — consulte o formulário original]';
+
+function capOriginalLabel(raw: string): string {
+  if (raw.length <= MAX_ORIGINAL_LABEL_LENGTH) return raw;
+  const keep = MAX_ORIGINAL_LABEL_LENGTH - TRUNCATED_ORIGINAL_LABEL_NOTICE.length;
+  return `${raw.slice(0, keep).trimEnd()}${TRUNCATED_ORIGINAL_LABEL_NOTICE}`;
+}
+
 const fieldOptionSchema = z.object({
   value: z.string().trim().min(1).max(200),
   label: z.string().trim().min(1).max(300),
-  box: normalizedBoxSchema.nullable().optional().catch(null),
+  box: z.unknown().optional(),
 });
 
 const fieldTargetSchema = z.object({
@@ -174,17 +184,8 @@ const fieldConditionSchema = z
 
 const extractedFieldSchema = z.object({
   id: z.string().trim().min(1).max(120),
-  label: z
-    .string()
-    .trim()
-    .min(1)
-    .transform((s) => (s.length > 500 ? s.slice(0, 500) : s)),
-  originalLabel: z
-    .string()
-    .trim()
-    .transform((s) => (s.length > 1000 ? s.slice(0, 1000) : s))
-    .nullable()
-    .optional(),
+  label: z.string().trim().min(1).transform(capOriginalLabel),
+  originalLabel: z.string().trim().transform(capOriginalLabel).nullable().optional(),
   helperHint: z
     .string()
     .trim()
@@ -271,11 +272,27 @@ export function sanitizeExtractedBatch(
             }
           : null;
 
-      const sanitizedOptions = f.data.options?.length
-        ? f.data.options.map((opt) =>
-            opt.box ? { value: opt.value, label: opt.label, box: opt.box } : { value: opt.value, label: opt.label },
-          )
-        : undefined;
+      let sanitizedOptions: SmartFormField['options'];
+      if (f.data.options?.length) {
+        let anyOptionBoxInvalid = false;
+        const parsedOptions = f.data.options.map((opt) => {
+          if (opt.box === undefined || opt.box === null) {
+            return { value: opt.value, label: opt.label };
+          }
+          const boxCheck = normalizedBoxSchema.safeParse(opt.box);
+          if (!boxCheck.success) {
+            anyOptionBoxInvalid = true;
+            return { value: opt.value, label: opt.label };
+          }
+          return { value: opt.value, label: opt.label, box: boxCheck.data };
+        });
+        // All-or-nothing option boxes: if any option box is invalid, strip boxes
+        // from all options of this field so PDF overlay never draws only a subset
+        // of checked choices and silently omits the rest.
+        sanitizedOptions = anyOptionBoxInvalid
+          ? parsedOptions.map(({ value, label }) => ({ value, label }))
+          : parsedOptions;
+      }
 
       validFields.push({
         id: f.data.id,
