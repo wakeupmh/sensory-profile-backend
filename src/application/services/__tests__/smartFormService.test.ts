@@ -1886,5 +1886,58 @@ describe('SmartFormService', () => {
         { value: '2', label: 'Prejudicada' },
       ]);
     });
+
+    it('preserves valid fields when target box or option box drifts out of [0, 1] or originalLabel is long', () => {
+      const longConsent = 'Declaro que li e autorizo a participação '.repeat(30); // > 1000 chars
+      const batch = sanitizeExtractedBatch(
+        {
+          sections: [
+            {
+              id: 's1',
+              title: 'Rodapé',
+              pageStart: 1,
+              fields: [
+                {
+                  id: 'fld_overflow_target',
+                  label: 'Dosagem',
+                  originalLabel: 'DOSAGEM',
+                  type: 'text',
+                  target: { page: 1, box: { x: 0.15, y: 1.04, w: 0.75, h: 0.03 } },
+                },
+                {
+                  id: 'fld_overflow_opt',
+                  label: 'Mímica Facial',
+                  type: 'single_choice',
+                  target: { page: 1, box: { x: 0.1, y: 0.9, w: 0.8, h: 0.05 } },
+                  options: [
+                    { value: 'total', label: 'Total', box: { x: 0.3, y: 1.02, w: 0.03, h: 0.03 } },
+                    { value: 'parcial', label: 'Parcial', box: { x: 0.5, y: 0.95, w: 0.03, h: 0.03 } },
+                  ],
+                },
+                {
+                  id: 'fld_long_consent',
+                  label: 'Autorizo participação',
+                  originalLabel: longConsent,
+                  type: 'boolean',
+                },
+              ],
+            },
+          ],
+        },
+        0,
+      );
+
+      expect(batch?.sections[0].fields).toHaveLength(3);
+      expect(batch?.sections[0].fields[0]).toMatchObject({
+        id: 'fld_overflow_target',
+        label: 'Dosagem',
+        target: null,
+      });
+      expect(batch?.sections[0].fields[1].options).toEqual([
+        { value: 'total', label: 'Total' },
+        { value: 'parcial', label: 'Parcial', box: { x: 0.5, y: 0.95, w: 0.03, h: 0.03 } },
+      ]);
+      expect(batch?.sections[0].fields[2].originalLabel?.length).toBe(1000);
+    });
   });
 });
