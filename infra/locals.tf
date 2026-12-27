@@ -32,10 +32,12 @@ locals {
     )
   )
 
-  has_supabase_url       = var.supabase_url != null && var.supabase_url != ""
-  has_vapid_public_key   = var.vapid_public_key != null && var.vapid_public_key != ""
-  has_vapid_private_key  = var.vapid_private_key != null && var.vapid_private_key != ""
-  has_email_from_address = var.email_from_address != null && var.email_from_address != ""
-  has_db_ssl_ca          = var.db_ssl_ca != null && var.db_ssl_ca != ""
-  has_sentry_dsn         = var.sentry_dsn != null && var.sentry_dsn != ""
+  has_supabase_url                 = var.supabase_url != null && var.supabase_url != ""
+  has_vapid_public_key             = var.vapid_public_key != null && var.vapid_public_key != ""
+  has_vapid_private_key            = var.vapid_private_key != null && var.vapid_private_key != ""
+  has_email_from_address           = var.email_from_address != null && var.email_from_address != ""
+  has_db_ssl_ca                    = var.db_ssl_ca != null && var.db_ssl_ca != ""
+  has_sentry_dsn                   = var.sentry_dsn != null && var.sentry_dsn != ""
+  has_smart_forms_extract_model_id = var.bedrock_smart_forms_extract_model_id != null && var.bedrock_smart_forms_extract_model_id != ""
+  has_alarm_email                  = var.alarm_email != null && var.alarm_email != ""
 }

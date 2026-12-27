@@ -18,6 +18,11 @@ backend_image_tag = "latest"
 # vapid_private_key  = "<generated-with-npx-web-push-generate-vapid-keys>"
 # vapid_subject      = "mailto:contato@example.com"
 # cron_secret        = null # auto-generated if omitted
+# sentry_dsn         = "https://<key>@o0.ingest.sentry.io/<project>"
+# alarm_email        = "ops@example.com"
+
+# Optional override for Smart Forms page extraction only (defaults to bedrock_model_id / Nova Lite):
+# bedrock_smart_forms_extract_model_id = "us.anthropic.claude-sonnet-4-6"
 
 # Optional AWS RDS fallback (creates 2-AZ VPC + db.t4g.micro PostgreSQL 16 + App Runner VPC connector):
 provision_rds = false

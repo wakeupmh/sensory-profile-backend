@@ -84,6 +84,9 @@ locals {
     local.has_sentry_dsn ? {
       SENTRY_DSN = var.sentry_dsn
     } : {},
+    local.has_smart_forms_extract_model_id ? {
+      BEDROCK_SMART_FORMS_EXTRACT_MODEL_ID = var.bedrock_smart_forms_extract_model_id
+    } : {},
   )
 }
 
