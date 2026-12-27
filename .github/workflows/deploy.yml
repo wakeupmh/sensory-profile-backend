@@ -83,3 +83,38 @@ jobs:
             --query '{FunctionName:FunctionName,LastModified:LastModified,LastUpdateStatus:LastUpdateStatus}'
           aws lambda wait function-updated \
             --function-name "${LAMBDA_FUNCTION_NAME}"
+
+      - name: Smoke test live backend
+        env:
+          BACKEND_URL: ${{ secrets.BACKEND_URL }}
+        run: |
+          if [ -z "${BACKEND_URL}" ]; then
+            echo "::warning::BACKEND_URL secret is not set; skipping post-deploy smoke test."
+            exit 0
+          fi
+
+          BASE_URL="${BACKEND_URL%/}"
+          HEALTH_OK=0
+          for attempt in 1 2 3 4 5 6; do
+            code=$(curl -sS --max-time 20 -o /tmp/health.json -w '%{http_code}' "${BASE_URL}/health?deep=true" || echo "000")
+            if [ "${code}" = "200" ]; then
+              HEALTH_OK=1
+              break
+            fi
+            echo "Health check attempt ${attempt}/6 returned HTTP ${code}; retrying in 5s..."
+            sleep 5
+          done
+
+          cat /tmp/health.json 2>/dev/null || true
+          echo ""
+          if [ "${HEALTH_OK}" -ne 1 ]; then
+            echo "::error::Post-deploy /health?deep=true failed after 6 attempts (last HTTP ${code})."
+            exit 1
+          fi
+
+          auth_code=$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "${BASE_URL}/api/learnings")
+          if [ "${auth_code}" != "401" ]; then
+            echo "::error::Expected HTTP 401 for unauthenticated /api/learnings, got HTTP ${auth_code}."
+            exit 1
+          fi
+          echo "Smoke test passed: /health?deep=true=200, /api/learnings(unauth)=401."
