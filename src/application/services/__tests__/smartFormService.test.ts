@@ -15,10 +15,12 @@ import { ConsolidatedReportService } from '../ConsolidatedReportService';
 import {
   DEFAULT_DAILY_PAGE_LIMIT,
   LEGACY_EXTRACTION_SYSTEM_PROMPT,
+  MAX_ORIGINAL_LABEL_LENGTH,
   MAX_PAGES_PER_PARSE_BATCH,
   MAX_SMART_FORM_BYTES,
   SONNET_EXTRACTION_SYSTEM_PROMPT,
   SmartFormService,
+  TRUNCATED_ORIGINAL_LABEL_NOTICE,
   accumulateUsage,
   getExtractMaxTokens,
   getExtractionSystemPrompt,
@@ -1885,6 +1887,128 @@ describe('SmartFormService', () => {
         { value: '1', label: 'Preservada' },
         { value: '2', label: 'Prejudicada' },
       ]);
+    });
+
+    it('strips ALL option boxes on a field when any option box is invalid, while keeping valid fields and all-valid sibling fields', () => {
+      const batch = sanitizeExtractedBatch(
+        {
+          sections: [
+            {
+              id: 's1',
+              title: 'Rodapé',
+              pageStart: 1,
+              fields: [
+                {
+                  id: 'fld_overflow_target',
+                  label: 'Dosagem',
+                  originalLabel: 'DOSAGEM',
+                  type: 'text',
+                  target: { page: 1, box: { x: 0.15, y: 1.04, w: 0.75, h: 0.03 } },
+                },
+                {
+                  id: 'fld_overflow_opt',
+                  label: 'Mímica Facial',
+                  type: 'single_choice',
+                  target: { page: 1, box: { x: 0.1, y: 0.9, w: 0.8, h: 0.05 } },
+                  options: [
+                    { value: 'total', label: 'Total', box: { x: 0.3, y: 1.02, w: 0.03, h: 0.03 } },
+                    { value: 'parcial', label: 'Parcial', box: { x: 0.5, y: 0.95, w: 0.03, h: 0.03 } },
+                  ],
+                },
+                {
+                  id: 'fld_malformed_opt',
+                  label: 'Qualidade Vocal',
+                  type: 'multi_choice',
+                  options: [
+                    { value: 'tremula', label: 'Trêmula', box: { x: 0.1, y: 0.2, w: 0.03, h: 0.03 } },
+                    { value: 'presbifonica', label: 'Presbifônica', box: { x: '0.42', y: 0.2, w: 0.03, h: 0.03 } },
+                  ],
+                },
+                {
+                  id: 'fld_all_valid_opts',
+                  label: 'Lateralidade',
+                  type: 'single_choice',
+                  options: [
+                    { value: 'd', label: 'Direita', box: { x: 0.1, y: 0.5, w: 0.03, h: 0.03 } },
+                    { value: 'e', label: 'Esquerda', box: { x: 0.3, y: 0.5, w: 0.03, h: 0.03 } },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        0,
+      );
+
+      expect(batch?.sections[0].fields).toHaveLength(4);
+      expect(batch?.sections[0].fields[0]).toMatchObject({
+        id: 'fld_overflow_target',
+        label: 'Dosagem',
+        target: null,
+      });
+      // Both options lose their box because one option box drifted out of [0, 1]
+      expect(batch?.sections[0].fields[1].options).toEqual([
+        { value: 'total', label: 'Total' },
+        { value: 'parcial', label: 'Parcial' },
+      ]);
+      // Both options lose their box because one option box had a string coordinate
+      expect(batch?.sections[0].fields[2].options).toEqual([
+        { value: 'tremula', label: 'Trêmula' },
+        { value: 'presbifonica', label: 'Presbifônica' },
+      ]);
+      // Sibling field where every option box is valid keeps all boxes intact
+      expect(batch?.sections[0].fields[3].options).toEqual([
+        { value: 'd', label: 'Direita', box: { x: 0.1, y: 0.5, w: 0.03, h: 0.03 } },
+        { value: 'e', label: 'Esquerda', box: { x: 0.3, y: 0.5, w: 0.03, h: 0.03 } },
+      ]);
+    });
+
+    it('keeps originalLabel intact up to 5000 chars and appends a visible incomplete notice above 5000 chars', () => {
+      const intactConsent = 'Termo de consentimento escolar completo. '.repeat(25).trim(); // ~1024 chars (< 5000)
+      const exact5000 = 'a'.repeat(MAX_ORIGINAL_LABEL_LENGTH);
+      const over5000 = `Declaro ciência integral. ${'Cláusula de autorização detalhada. '.repeat(160)}`;
+      expect(over5000.length).toBeGreaterThan(MAX_ORIGINAL_LABEL_LENGTH);
+
+      const batch = sanitizeExtractedBatch(
+        {
+          sections: [
+            {
+              id: 's1',
+              title: 'Termos',
+              pageStart: 1,
+              fields: [
+                {
+                  id: 'fld_intact',
+                  label: 'Autorizo participação',
+                  originalLabel: intactConsent,
+                  type: 'boolean',
+                },
+                {
+                  id: 'fld_exact_5000',
+                  label: 'Termo limite',
+                  originalLabel: exact5000,
+                  type: 'boolean',
+                },
+                {
+                  id: 'fld_over_5000',
+                  label: 'Termo muito longo',
+                  originalLabel: over5000,
+                  type: 'boolean',
+                },
+              ],
+            },
+          ],
+        },
+        0,
+      );
+
+      expect(batch?.sections[0].fields).toHaveLength(3);
+      expect(batch?.sections[0].fields[0].originalLabel).toBe(intactConsent);
+      expect(batch?.sections[0].fields[1].originalLabel).toBe(exact5000);
+      const truncated = batch?.sections[0].fields[2].originalLabel ?? '';
+      expect(truncated.length).toBeLessThanOrEqual(MAX_ORIGINAL_LABEL_LENGTH);
+      expect(truncated.endsWith(TRUNCATED_ORIGINAL_LABEL_NOTICE)).toBe(true);
+      expect(truncated).toContain('Declaro ciência integral.');
     });
   });
 });
