@@ -151,7 +151,7 @@ const normalizedBoxSchema = z.object({
 const fieldOptionSchema = z.object({
   value: z.string().trim().min(1).max(200),
   label: z.string().trim().min(1).max(300),
-  box: normalizedBoxSchema.nullable().optional(),
+  box: normalizedBoxSchema.nullable().optional().catch(null),
 });
 
 const fieldTargetSchema = z.object({
@@ -174,15 +174,30 @@ const fieldConditionSchema = z
 
 const extractedFieldSchema = z.object({
   id: z.string().trim().min(1).max(120),
-  label: z.string().trim().min(1).max(500),
-  originalLabel: z.string().trim().max(500).nullable().optional(),
-  helperHint: z.string().trim().max(500).nullable().optional(),
+  label: z
+    .string()
+    .trim()
+    .min(1)
+    .transform((s) => (s.length > 500 ? s.slice(0, 500) : s)),
+  originalLabel: z
+    .string()
+    .trim()
+    .transform((s) => (s.length > 1000 ? s.slice(0, 1000) : s))
+    .nullable()
+    .optional(),
+  helperHint: z
+    .string()
+    .trim()
+    .transform((s) => (s.length > 500 ? s.slice(0, 500) : s))
+    .nullable()
+    .optional()
+    .catch(null),
   type: z.enum(SMART_FORM_FIELD_TYPES),
   options: z.array(fieldOptionSchema).max(80).nullable().optional(),
   required: z.boolean().nullable().optional(),
   velaPrefillKey: z.string().nullable().optional(),
   acroformFieldName: z.string().max(200).nullable().optional(),
-  target: fieldTargetSchema.nullable().optional(),
+  target: fieldTargetSchema.nullable().optional().catch(null),
   dependsOn: fieldConditionSchema,
 });
 
