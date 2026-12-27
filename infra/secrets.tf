@@ -66,6 +66,14 @@ resource "aws_ssm_parameter" "sentry_dsn" {
   value = var.sentry_dsn
 }
 
+resource "aws_ssm_parameter" "alarm_email" {
+  count = local.has_alarm_email ? 1 : 0
+  name  = "/${var.name}/alarm-email"
+  type  = "SecureString"
+  tier  = "Standard"
+  value = var.alarm_email
+}
+
 locals {
   apprunner_runtime_secrets = merge(
     {

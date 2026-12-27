@@ -39,6 +39,27 @@ resource "aws_cloudwatch_metric_alarm" "backend_errors" {
   ok_actions    = local.alarm_actions
 }
 
+resource "aws_cloudwatch_metric_alarm" "backend_url_5xx" {
+  count               = var.enable_backend ? 1 : 0
+  alarm_name          = "${local.backend_name}-url-5xx"
+  alarm_description   = "Backend Lambda Function URL returned one or more HTTP 5xx responses in 5 minutes."
+  namespace           = "AWS/Lambda"
+  metric_name         = "Url5xxCount"
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 0
+  treat_missing_data  = "notBreaching"
+
+  dimensions = {
+    FunctionName = aws_lambda_function.backend[0].function_name
+  }
+
+  alarm_actions = local.alarm_actions
+  ok_actions    = local.alarm_actions
+}
+
 resource "aws_cloudwatch_metric_alarm" "backend_throttles" {
   count               = var.enable_backend ? 1 : 0
   alarm_name          = "${local.backend_name}-throttles"

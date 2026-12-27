@@ -65,15 +65,16 @@ variable "bedrock_model_id" {
 }
 
 variable "bedrock_smart_forms_extract_model_id" {
-  description = "Optional Bedrock model or inference profile ID used exclusively for Smart Forms page extraction. Leave null to keep using bedrock_model_id (Nova Lite)."
+  description = "Optional Bedrock model or inference profile ID used exclusively for Smart Forms page extraction. Not a secret: change this default in git via PR so it persists across Terraform applies. Leave null to keep using bedrock_model_id (Nova Lite)."
   type        = string
   default     = null
 }
 
 variable "alarm_email" {
-  description = "Optional email address subscribed to CloudWatch Lambda alarms via SNS (requires clicking the AWS confirmation link)."
+  description = "Optional email address subscribed to CloudWatch Lambda alarms via SNS (requires clicking the AWS confirmation link). Stored in SSM /<name>/alarm-email so it stays out of the public repo and persists via infra/tf.sh."
   type        = string
   default     = null
+  sensitive   = true
 }
 
 variable "vapid_subject" {

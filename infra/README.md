@@ -6,22 +6,30 @@ Terraform `>= 1.10` (`aws ~> 5.0`, `us-east-1`) for deploying `sensory-profile-b
 
 - **State (`infra/bootstrap/`)**: Private, versioned, SSE-S3 encrypted bucket `sensory-profile-tfstate-<account_id>` with Terraform `use_lockfile = true`.
 - **Storage (`storage.tf`)**: Private S3 bucket `sensory-profile-documents-<account_id>` with public access block, SSE-S3, CORS (`GET`, `PUT`, `HEAD`) restricted to CloudFront `FRONTEND_URL`, and lifecycle expiration (`exports/` 1 day, `voice-notes/` 7 days).
-- **Secrets (`secrets.tf`)**: AWS SSM Parameter Store Standard `SecureString` parameters (`$0/mo`) under `/${var.name}/*` for `DATABASE_URL`, `SUPABASE_URL`, `CRON_SECRET`, and optional `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `EMAIL_FROM_ADDRESS`, `DB_SSL_CA`, and `SENTRY_DSN` (zero hardcoded credentials).
-- **Backend Compute (`apprunner.tf`, `iam.tf`)**: ECR repository `sensory-profile-backend` + AWS Lambda container function (`aws-lambda-adapter`, port `3000`, HTTPS Function URL, `ignore_changes = [image_uri]`) with least-privilege execution role (`s3:*` on documents bucket, `bedrock:InvokeModel*` on `anthropic.*`, `amazon.nova-*` & inference profiles, `transcribe:*` incl. live streaming dictation, `ses:Send*`, `ssm:GetParameter*`, `kms:Decrypt` via SSM). Optional `bedrock_smart_forms_extract_model_id` overrides only Smart Forms extraction without changing `BEDROCK_MODEL_ID`.
-- **Alarms (`alarms.tf`)**: CloudWatch metric alarms (Free Tier) for Lambda `Errors > 0`, `Throttles > 0`, and p95 `Duration >= 85%` of timeout, with optional SNS email subscription via `alarm_email`.
+- **Secrets (`secrets.tf`)**: AWS SSM Parameter Store Standard `SecureString` parameters (`$0/mo`) under `/${var.name}/*` for `DATABASE_URL`, `SUPABASE_URL`, `CRON_SECRET`, and optional `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `EMAIL_FROM_ADDRESS`, `DB_SSL_CA`, `SENTRY_DSN`, and `alarm-email` (zero hardcoded credentials).
+- **Backend Compute (`apprunner.tf`, `iam.tf`)**: ECR repository `sensory-profile-backend` + AWS Lambda container function (`aws-lambda-adapter`, port `3000`, HTTPS Function URL, `ignore_changes = [image_uri]`) with least-privilege execution role (`s3:*` on documents bucket, `bedrock:InvokeModel*` on `anthropic.*`, `amazon.nova-*` & inference profiles, `transcribe:*` incl. live streaming dictation, `ses:Send*`, `ssm:GetParameter*`, `kms:Decrypt` via SSM). Optional `bedrock_smart_forms_extract_model_id` overrides only Smart Forms extraction without changing `BEDROCK_MODEL_ID` — because it is not a secret, change its `default` in `infra/variables.tf` via PR so it persists across applies.
+- **Alarms (`alarms.tf`)**: CloudWatch metric alarms (Free Tier) for Lambda `Errors > 0`, `Url5xxCount > 0`, `Throttles > 0`, and p95 `Duration >= 85%` of timeout, with optional SNS email subscription via `TF_VAR_alarm_email` (persisted in SSM `/<name>/alarm-email` and reloaded automatically by `infra/tf.sh`, never committed to the public repo).
 - **Frontend Hosting (`frontend.tf`)**: Private S3 bucket `sensory-profile-front-<account_id>` + CloudFront distribution with OAC, SPA error mappings (`403`/`404` -> `/index.html` HTTP 200), `Managed-CachingDisabled` on `/`, `/index.html`, `/sw.js`, `/manifest.webmanifest`, `Managed-CachingOptimized` on `/assets/*`, and Response Headers Policy matching `vercel.json` CSP & security headers.
 - **Optional RDS (`rds.tf`)**: Disabled by default (`provision_rds = false`). When enabled, provisions a 2-AZ VPC, `db.t4g.micro` PostgreSQL 16 RDS instance, and Lambda VPC config.
 
 ## Running Terraform safely (`infra/tf.sh`)
 
-Because secrets live in AWS SSM Parameter Store rather than a local `terraform.tfvars`, running bare `terraform -chdir=infra apply` without `TF_VAR_*` will attempt to destroy the SSM parameters and SES SMTP user. Use the wrapper instead:
+Because secrets live in AWS SSM Parameter Store rather than a local `terraform.tfvars`, running bare `terraform -chdir=infra apply` without `TF_VAR_*` will attempt to destroy the SSM parameters, the SES SMTP user, and any SNS alarm subscription. Use the wrapper instead:
 
 ```bash
 AWS_PROFILE=personal ./infra/tf.sh plan
 AWS_PROFILE=personal ./infra/tf.sh apply
 ```
 
-`infra/tf.sh` preloads any existing `/sensory-profile/*` secrets from SSM into `TF_VAR_*` inside a `umask 077` subshell without printing values, while still respecting any `TF_VAR_*` you pass explicitly.
+`infra/tf.sh` preloads any existing `/sensory-profile/*` secrets from SSM into `TF_VAR_*` strictly in memory (never writing secrets to disk and never printing values), while still respecting any `TF_VAR_*` you pass explicitly.
+
+To enable alarm emails without putting your address in this public repository, pass it once:
+
+```bash
+TF_VAR_alarm_email="you@example.com" AWS_PROFILE=personal ./infra/tf.sh apply
+```
+
+Terraform stores it in SSM `/sensory-profile/alarm-email`, and subsequent `./infra/tf.sh` runs reload it automatically. To switch `bedrock_smart_forms_extract_model_id` (not a secret), update its `default` in `infra/variables.tf` via PR and then run `./infra/tf.sh apply`.
 
 ## Database SSL & Supabase Pooler Notes
 
